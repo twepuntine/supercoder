@@ -136,7 +136,28 @@ pricing.json             bundled default prices
 
 ## Spike result
 
-*(filled in after Task 0)*
+**Decision: `scroll-region`.** A throwaway wrapper (node-pty child at rows−1, `CSI 1;{rows−1} r`, bar painted on the last row after each output chunk and every second) was driven by an automated harness (outer node-pty + `@xterm/headless`) against both real agents in a fresh folder: startup incl. the trust dialog, a prompt and reply, a 120×40 → 100×30 resize, and exit.
+
+| Check | Claude Code 2.1.319 | Codex CLI 0.166.0 |
+|---|---|---|
+| Bar on last row after startup | PASS | PASS |
+| Bar still there after a reply; reply visible | PASS | PASS |
+| Bar exactly once (no ghost copies) | PASS | PASS |
+| Bar on new last row after resize, exactly once | PASS | PASS |
+| Exit after Ctrl-C ×2 | PASS | flaky (timing of the second Ctrl-C; keystrokes were delivered) |
+
+Control sequences observed from the children and how the runner must treat them:
+
+- **Claude Code** emits `CSI r` (reset scroll region) at startup and exit, enters the alt screen (`CSI ?1049h`) and clears with `CSI 2J`. The runner swallows `?1049h/l`, rewrites `2J` as a per-line clear of rows 1..rows−1 plus cursor home, and **re-emits its own scroll region whenever the child sends `CSI r` or `CSI a;b r`** (swallowing the child's).
+- **Codex CLI** emits `CSI J` (erase to end of screen) on resize and on exit, and synchronized-output markers `CSI ?2026h/l`, OSC 0 (title) and OSC 7501. `CSI J` wipes the bar row until the next repaint (≤ 50 ms): accepted flicker. Everything else passes through.
+- Neither agent needs the headless-xterm fallback.
+
+Accepted quirks: brief bar flicker on Codex resize; mouse selection can include the bar row.
+
+Operational findings carried into the plan:
+- `node-pty` 1.1.0 ships macOS prebuilds, but npm 11 skips its install script by default, so `prebuilds/darwin-arm64/spawn-helper` lacks the execute bit and `spawn` fails with `posix_spawnp failed`. The runner `chmod +x`es that file if needed before the first spawn.
+- When the hub itself runs inside a Claude Code session, the child inherits `CLAUDE_CODE_CHILD_SESSION` and Claude Code turns transcript saving off ("inherited CLAUDE_CODE_CHILD_SESSION marker"). The runner removes `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT` and every `CLAUDE_CODE_*` variable from the child's environment.
+- Both agents may drop keystrokes typed during their first second or two of startup; not a wrapper issue.
 
 ## Verification
 
