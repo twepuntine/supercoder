@@ -354,6 +354,11 @@ export class SessionIndex {
     return [...seen].sort();
   }
 
+  /** Every log file a hub launch ever produced (persisted), so a restarted hub does not mistake its own last session for a stranger. */
+  hubFiles(): Set<string> {
+    return new Set(this.viaHub);
+  }
+
   markViaHub(files: string[]): void {
     for (const f of files) {
       this.viaHub.add(f);

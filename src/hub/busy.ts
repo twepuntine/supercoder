@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { codexAdapter } from '../agents/codex.js';
 import type { AgentId } from '../agents/types.js';
 import { readFirstLine } from '../metrics/tailer.js';
-import { PID_REUSE_TOLERANCE_MS, readHubLock } from '../store/lock.js';
+import { PID_REUSE_TOLERANCE_MS, readHubLock, type ProcessProbe } from '../store/lock.js';
 import { projectKey } from '../store/projectKey.js';
 
 /** Something else that is, or very probably is, working in the project folder right now. */
@@ -16,18 +16,31 @@ export interface BusyAgent {
   source: 'hub' | 'claude' | 'codex';
 }
 
-/** Start time of a live process in ms since epoch, or null when there is no such process. */
+/** Start time of a process in ms since epoch, or null when it cannot be read (no such pid, no usable `ps`, odd format). */
 export function psStartMs(pid: number): number | null {
-  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
-  if (r.status !== 0) return null;
+  // LC_ALL=C: `ps` localizes lstart, and only the C form ("Sat Nov  7 09:24:07 2026") parses reliably.
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  if (r.error || r.status !== 0) return null;
   const s = (r.stdout ?? '').trim();
   if (!s) return null;
   const t = Date.parse(s);
   return Number.isNaN(t) ? null : t;
 }
 
+/** Does a process with this pid exist? EPERM means it exists but belongs to someone else. */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export const realProbe: ProcessProbe = { alive: pidAlive, startMs: psStartMs };
+
 /** Claude Code writes ~/.claude/sessions/<pid>.json with its cwd while it runs; stale files from dead pids are common. */
-export function claudeLiveSessions(sessionsDir: string, dir: string, psStart: (pid: number) => number | null): BusyAgent[] {
+export function claudeLiveSessions(sessionsDir: string, dir: string, probe: ProcessProbe): BusyAgent[] {
   const key = projectKey(dir);
   let names: string[];
   try {
@@ -44,10 +57,10 @@ export function claudeLiveSessions(sessionsDir: string, dir: string, psStart: (p
       continue;
     }
     if (typeof v.pid !== 'number' || typeof v.cwd !== 'string' || projectKey(v.cwd) !== key) continue;
-    const start = psStart(v.pid);
-    if (start === null) continue;
+    if (!probe.alive(v.pid)) continue;
+    const start = probe.startMs(v.pid);
     const recorded = typeof v.startedAt === 'number' ? v.startedAt : null;
-    if (recorded !== null && Math.abs(start - recorded) > PID_REUSE_TOLERANCE_MS) continue; // pid reused
+    if (start !== null && recorded !== null && Math.abs(start - recorded) > PID_REUSE_TOLERANCE_MS) continue; // pid reused
     out.push({ agent: 'claude', pid: v.pid, sinceMs: recorded ?? start, source: 'claude' });
   }
   return out.sort((a, b) => (a.pid ?? 0) - (b.pid ?? 0));
@@ -96,7 +109,18 @@ export function codexRecentActivity(sessionsDir: string, dir: string, nowMs: num
 
 /** A git command was interrupted in this project and left its lock behind. We only report it. */
 export function staleGitLock(dir: string): boolean {
-  return existsSync(join(dir, '.git', 'index.lock'));
+  let gitDir = join(dir, '.git');
+  try {
+    if (statSync(gitDir).isFile()) {
+      // a worktree or submodule: ".git" is a file holding "gitdir: <path>"
+      const m = /^gitdir:\s*(.+)\s*$/m.exec(readFileSync(gitDir, 'utf8'));
+      if (!m) return false;
+      gitDir = isAbsolute(m[1]) ? m[1] : join(dir, m[1]);
+    }
+  } catch {
+    return false;
+  }
+  return existsSync(join(gitDir, 'index.lock'));
 }
 
 export interface FindBusyOpts {
@@ -104,7 +128,7 @@ export interface FindBusyOpts {
   locksDir: string;
   claudeSessionsDir: string;
   codexSessionsDir: string;
-  psStart: (pid: number) => number | null;
+  probe: ProcessProbe;
   nowMs: number;
   /** How recent a Codex rollout write counts as activity. Default 2 minutes. */
   windowMs?: number;
@@ -117,12 +141,12 @@ export interface FindBusyOpts {
 export function findBusy(o: FindBusyOpts): BusyAgent[] {
   const selfPid = o.selfPid ?? process.pid;
   const out: BusyAgent[] = [];
-  const hub = readHubLock(o.locksDir, o.dir, o.psStart);
+  const hub = readHubLock(o.locksDir, o.dir, o.probe);
   if (hub && hub.pid !== selfPid) out.push({ agent: hub.agent, pid: hub.pid, sinceMs: hub.startedMs, source: 'hub' });
   const add = (xs: BusyAgent[]) => {
     for (const x of xs) if (!out.some((y) => y.agent === x.agent)) out.push(x);
   };
-  add(claudeLiveSessions(o.claudeSessionsDir, o.dir, o.psStart));
+  add(claudeLiveSessions(o.claudeSessionsDir, o.dir, o.probe));
   add(codexRecentActivity(o.codexSessionsDir, o.dir, o.nowMs, o.windowMs ?? 120_000, o.exclude ?? new Set()));
   return out;
 }

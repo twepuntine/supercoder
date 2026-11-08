@@ -342,3 +342,28 @@ describe('SessionIndex: sessions without tokens', () => {
     expect(idx.recentSessions(project, 10).some((r) => r.file.endsWith('abandoned.jsonl'))).toBe(false);
   });
 });
+
+describe('hubFiles', () => {
+  it('returns every file ever marked as launched by the hub, surviving save and load', async () => {
+    const { SessionIndex } = await import('../../src/store/index.js');
+    const { claudeAdapter } = await import('../../src/agents/claude.js');
+    const { codexAdapter } = await import('../../src/agents/codex.js');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const d = mkdtempSync(join(tmpdir(), 'sc-hubfiles-'));
+    try {
+      const cache = join(d, 'index.json');
+      const a = new SessionIndex({ cachePath: cache, adapters: [claudeAdapter, codexAdapter], pricing: {} });
+      await a.load();
+      a.markViaHub(['/logs/one.jsonl', '/logs/two.jsonl']);
+      expect([...a.hubFiles()].sort()).toEqual(['/logs/one.jsonl', '/logs/two.jsonl']);
+      await a.save();
+      const b = new SessionIndex({ cachePath: cache, adapters: [claudeAdapter, codexAdapter], pricing: {} });
+      await b.load();
+      expect(b.hubFiles().has('/logs/two.jsonl')).toBe(true);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});

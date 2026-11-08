@@ -8,8 +8,8 @@ import { dirname } from 'node:path';
 export function writeFileAtomic(path: string, data: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`;
-  writeFileSync(tmp, data);
   try {
+    writeFileSync(tmp, data);
     renameSync(tmp, path);
   } catch (e) {
     try {

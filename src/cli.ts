@@ -11,7 +11,7 @@ import { helpText, parseCli } from './cliArgs.js';
 import { claudeSessionsDir, codexSessionsDir, loadConfig, paths, type Config } from './config.js';
 import { addPriceFlow } from './hub/addPrice.js';
 import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
-import { findBusy, psStartMs, staleGitLock } from './hub/busy.js';
+import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
 import { AgentDetector } from './hub/detect.js';
 import { busyMenuChoices, busyWarning, nextMenuChoices, pruneRecent } from './hub/menus.js';
 import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
@@ -122,7 +122,7 @@ class Hub {
   /** True when nothing else is working in `dir`, or the user chose to launch anyway. */
   async confirmNotBusy(dir: string): Promise<boolean> {
     const now = Date.now();
-    const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), psStart: psStartMs, nowMs: now, exclude: this.ranFiles });
+    const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), probe: realProbe, nowMs: now, exclude: new Set([...this.ranFiles, ...this.index.hubFiles()]) });
     if (busy.length === 0) return true;
     this.page(dir, busyWarning(busy, { nowMs: now, ascii: this.ascii }));
     const choice = await select({ message: 'Launch anyway?', choices: toInquirerChoices(busyMenuChoices()) });
