@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { TokenUsage } from './types.js';
 
 /** USD per 1M tokens. null = unknown. */
@@ -7,60 +8,107 @@ export interface ModelPrice {
   output: number | null;
   cacheRead: number | null;
   cacheWrite: number | null;
+  /** Human-readable name ("Fable 5.1"). */
+  name?: string;
+  /** Context window in tokens, when known. */
+  contextWindow: number | null;
 }
 
 export type PricingTable = Record<string, ModelPrice>;
 
+export interface PricingInfo {
+  table: PricingTable;
+  /** ISO date the bundled table was last checked. */
+  asOf: string | null;
+}
+
 // Works both from src/ (tsx) and dist/ (tsc): the file sits two levels up either way.
 const BUNDLED_URL = new URL('../../pricing.json', import.meta.url);
-
-function readTable(path: string | URL): PricingTable {
-  try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    const table: PricingTable = {};
-    for (const [key, value] of Object.entries(raw)) {
-      if (key.startsWith('_') || typeof value !== 'object' || value === null) continue;
-      const v = value as Partial<ModelPrice>;
-      table[key] = {
-        input: numOrNull(v.input),
-        output: numOrNull(v.output),
-        cacheRead: numOrNull(v.cacheRead),
-        cacheWrite: numOrNull(v.cacheWrite),
-      };
-    }
-    return table;
-  } catch {
-    return {};
-  }
-}
 
 function numOrNull(x: unknown): number | null {
   return typeof x === 'number' && Number.isFinite(x) ? x : null;
 }
 
-/** Bundled table merged with the user's override file (override keys win). */
-export function loadPricing(userOverridePath?: string): PricingTable {
-  const bundled = readTable(BUNDLED_URL);
-  const override = userOverridePath ? readTable(userOverridePath) : {};
-  return { ...bundled, ...override };
+function normalize(v: Record<string, unknown>, base?: ModelPrice): ModelPrice {
+  const pick = (k: 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'contextWindow'): number | null =>
+    k in v ? numOrNull(v[k]) : (base?.[k] ?? null);
+  const name = typeof v.name === 'string' && v.name ? v.name : base?.name;
+  const out: ModelPrice = {
+    input: pick('input'),
+    output: pick('output'),
+    cacheRead: pick('cacheRead'),
+    cacheWrite: pick('cacheWrite'),
+    contextWindow: pick('contextWindow'),
+  };
+  if (name) out.name = name;
+  return out;
 }
 
-/** The entry whose key is the longest prefix of the model id. */
-export function findPrice(table: PricingTable, model: string | null): ModelPrice | null {
+function readRaw(path: string | URL): Record<string, unknown> | null {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function entriesOf(raw: Record<string, unknown> | null): [string, Record<string, unknown>][] {
+  if (!raw) return [];
+  return Object.entries(raw).filter(
+    (e): e is [string, Record<string, unknown>] => !e[0].startsWith('_') && typeof e[1] === 'object' && e[1] !== null,
+  );
+}
+
+/** Bundled table merged per model with the user's override file (override fields win). */
+export function loadPricingInfo(userOverridePath?: string): PricingInfo {
+  const bundledRaw = readRaw(BUNDLED_URL);
+  const table: PricingTable = {};
+  for (const [k, v] of entriesOf(bundledRaw)) table[k] = normalize(v);
+  if (userOverridePath) {
+    for (const [k, v] of entriesOf(readRaw(userOverridePath))) table[k] = normalize(v, table[k]);
+  }
+  const asOf = bundledRaw && typeof bundledRaw._asOf === 'string' ? bundledRaw._asOf : null;
+  return { table, asOf };
+}
+
+export function loadPricing(userOverridePath?: string): PricingTable {
+  return loadPricingInfo(userOverridePath).table;
+}
+
+/** The key whose text is the longest prefix of the model id. */
+export function findPriceKey(table: PricingTable, model: string | null): string | null {
   if (!model) return null;
   let best: string | null = null;
   for (const key of Object.keys(table)) {
     if (model.startsWith(key) && (best === null || key.length > best.length)) best = key;
   }
-  return best === null ? null : table[best];
+  return best;
+}
+
+export function findPrice(table: PricingTable, model: string | null): ModelPrice | null {
+  const key = findPriceKey(table, model);
+  return key === null ? null : table[key];
+}
+
+export function displayName(table: PricingTable, model: string | null): string | null {
+  if (!model) return null;
+  return findPrice(table, model)?.name ?? model;
+}
+
+export function contextWindowFor(table: PricingTable, model: string | null): number | null {
+  return findPrice(table, model)?.contextWindow ?? null;
 }
 
 /** Estimated API-equivalent cost in USD; null when the model has no usable price. */
 export function costUsd(table: PricingTable, model: string | null, usage: TokenUsage): number | null {
-  const p = findPrice(table, model);
-  if (!p || p.input === null || p.output === null) return null;
+  const key = findPriceKey(table, model);
+  if (key === null) return null;
+  const p = table[key];
+  if (p.input === null || p.output === null) return null;
   const cacheRead = p.cacheRead ?? p.input * 0.1;
-  const cacheWrite = p.cacheWrite ?? p.input * 1.25;
+  // Anthropic bills cache writes at 1.25× input; OpenAI does not bill them at all.
+  const cacheWrite = p.cacheWrite ?? (key.startsWith('claude-') ? p.input * 1.25 : 0);
   const perToken = 1 / 1_000_000;
   return (
     usage.input * p.input * perToken +
@@ -68,4 +116,27 @@ export function costUsd(table: PricingTable, model: string | null, usage: TokenU
     usage.cacheWrite * cacheWrite * perToken +
     usage.output * p.output * perToken
   );
+}
+
+export function isStale(asOf: string | null, now: Date, days = 60): boolean {
+  if (!asOf) return true;
+  const t = Date.parse(asOf);
+  if (!Number.isFinite(t)) return true;
+  return now.getTime() - t > days * 24 * 3600 * 1000;
+}
+
+/** Merge one model's price into the user's override file, creating it (and its folder) if needed. */
+export function writePriceOverride(path: string, model: string, price: ModelPrice): void {
+  const existing = existsSync(path) ? readRaw(path) ?? {} : {};
+  const entry: Record<string, unknown> = {
+    input: price.input,
+    output: price.output,
+    cacheRead: price.cacheRead,
+    cacheWrite: price.cacheWrite,
+  };
+  if (price.name) entry.name = price.name;
+  if (price.contextWindow !== null && price.contextWindow !== undefined) entry.contextWindow = price.contextWindow;
+  const next = { ...existing, [model]: { ...(typeof existing[model] === 'object' && existing[model] !== null ? (existing[model] as object) : {}), ...entry } };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(next, null, 2) + '\n');
 }

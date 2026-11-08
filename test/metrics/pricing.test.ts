@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { costUsd, findPrice, loadPricing } from '../../src/metrics/pricing.js';
+import { contextWindowFor, costUsd, displayName, findPrice, isStale, loadPricing, loadPricingInfo, writePriceOverride } from '../../src/metrics/pricing.js';
 import type { TokenUsage } from '../../src/metrics/types.js';
 
 const t = loadPricing();
@@ -52,5 +52,59 @@ describe('loadPricing override', () => {
     expect(findPrice(loadPricing(join(dir, 'nope.json')), 'claude-opus-5-5')!.input).toBe(4);
     writeFileSync(join(dir, 'bad.json'), '{not json');
     expect(findPrice(loadPricing(join(dir, 'bad.json')), 'claude-opus-5-5')!.input).toBe(4);
+  });
+});
+
+describe('pricing metadata (v2)', () => {
+  it('loadPricingInfo exposes the as-of date and loads names and context windows', () => {
+    const info = loadPricingInfo();
+    expect(info.asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(displayName(info.table, 'claude-fable-5-1')).toBe('Fable 5.1');
+    expect(displayName(info.table, 'claude-opus-5-5-20260401')).toBe('Opus 5.5');
+    expect(displayName(info.table, 'gpt-6-astra')).toBe('GPT-6 Astra');
+    expect(displayName(info.table, 'mystery-9')).toBe('mystery-9');
+    expect(displayName(info.table, null)).toBeNull();
+    expect(contextWindowFor(info.table, 'claude-sonnet-5-5')).toBe(1_000_000);
+    expect(contextWindowFor(info.table, 'claude-haiku-4-5')).toBe(200_000);
+    expect(contextWindowFor(info.table, 'gpt-6-astra')).toBeNull();
+  });
+
+  it('isStale after 60 days', () => {
+    expect(isStale('2026-11-07', new Date('2027-01-05T00:00:00Z'))).toBe(false); // 59 days
+    expect(isStale('2026-11-07', new Date('2027-01-07T00:00:00Z'))).toBe(true); // 61 days
+    expect(isStale(null, new Date())).toBe(true);
+  });
+
+  it('cache-write fallback is 1.25× input for claude keys and 0 for others', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
+    tmp.push(dir);
+    const file = join(dir, 'pricing.json');
+    writeFileSync(file, JSON.stringify({
+      'gpt-6-astra': { input: 1.25, output: 10, cacheRead: null, cacheWrite: null },
+      'claude-test-9': { input: 2, output: 8, cacheRead: null, cacheWrite: null },
+    }));
+    const t2 = loadPricing(file);
+    expect(costUsd(t2, 'gpt-6-astra', oneOfEach)).toBeCloseTo(1.25 + 0.125 + 0 + 10, 6);
+    expect(costUsd(t2, 'claude-test-9', oneOfEach)).toBeCloseTo(2 + 0.2 + 2.5 + 8, 6);
+  });
+
+  it('writePriceOverride creates the file, merges, and the model becomes priced', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
+    tmp.push(dir);
+    const file = join(dir, 'nested', 'pricing.json');
+    writePriceOverride(file, 'gpt-6-astra', { input: 2, output: 8, cacheRead: 0.5, cacheWrite: null });
+    writePriceOverride(file, 'other-model', { input: 1, output: 1, cacheRead: null, cacheWrite: null });
+    const t2 = loadPricing(file);
+    expect(findPrice(t2, 'gpt-6-astra')).toEqual({ input: 2, output: 8, cacheRead: 0.5, cacheWrite: null, name: 'GPT-6 Astra', contextWindow: null });
+    expect(findPrice(t2, 'other-model')!.input).toBe(1);
+    expect(costUsd(t2, 'gpt-6-astra', oneOfEach)).toBeCloseTo(2 + 0.5 + 0 + 8, 6);
+    expect(findPrice(t2, 'claude-opus-5-5')!.input).toBe(4); // bundled entries kept
+  });
+
+  it('a corrupt override still yields the bundled as-of date', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
+    tmp.push(dir);
+    writeFileSync(join(dir, 'bad.json'), '{nope');
+    expect(loadPricingInfo(join(dir, 'bad.json')).asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
