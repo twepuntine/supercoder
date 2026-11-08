@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Aggregator, latencyMs, tokPerSec } from '../../src/metrics/aggregate.js';
+import { Aggregator, MultiAggregator, latencyMs, tokPerSec } from '../../src/metrics/aggregate.js';
 import { addUsage, emptyUsage } from '../../src/metrics/types.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
@@ -89,5 +89,69 @@ describe('latencyMs / tokPerSec', () => {
     expect(tokPerSec({ turnId: 't', startedAt: T0, completedAt: T2, usage: { ...emptyUsage(), output: 50 } })).toBe(25);
     expect(tokPerSec({ turnId: 't', startedAt: T0, completedAt: T2, usage: emptyUsage() })).toBeNull();
     expect(tokPerSec({ turnId: 't', startedAt: T0, usage: { ...emptyUsage(), output: 50 } })).toBeNull();
+  });
+});
+
+describe('Aggregator v2 fields', () => {
+  it('keeps the first prompt, the latest context window, and the last turn\'s context tokens', () => {
+    const a = new Aggregator();
+    a.apply({ turnId: 't1', startedAt: T0, prompt: 'first question' });
+    a.apply({ turnId: 't1', prompt: 'ignored later prompt', usage: { input: 100, cacheRead: 50, cacheWrite: 10, output: 20 }, completedAt: T2 });
+    a.apply({ turnId: 't1', contextWindow: 200_000 });
+    a.apply({ turnId: 't2', startedAt: T5, prompt: 'second', contextWindow: 258_400 });
+    a.apply({ turnId: 't2', usage: { input: 300, cacheRead: 0, cacheWrite: 0, output: 40, reasoning: 10 } });
+    const m = a.metrics();
+    expect(m.firstPrompt).toBe('first question');
+    expect(m.turns[0].prompt).toBe('first question');
+    expect(m.lastContextTokens).toBe(300);
+    expect(m.lastContextWindow).toBe(258_400);
+    expect(m.turnsWithTime).toBe(1);
+    expect(m.sumTurnMs).toBe(2000);
+    expect(m.reasoningShare).toBeCloseTo(10 / 60, 6);
+  });
+
+  it('lastContext falls back to the last turn that had usage, and reasoningShare is null without output', () => {
+    const a = new Aggregator();
+    a.apply({ turnId: 't1', usage: { input: 10, cacheRead: 5, cacheWrite: 0, output: 0 } });
+    a.apply({ turnId: 't2', startedAt: T0 });
+    const m = a.metrics();
+    expect(m.lastContextTokens).toBe(15);
+    expect(m.lastContextWindow).toBeNull();
+    expect(m.reasoningShare).toBeNull();
+    expect(new Aggregator().metrics().firstPrompt).toBeNull();
+    expect(new Aggregator().metrics().lastContextTokens).toBeNull();
+  });
+});
+
+describe('MultiAggregator', () => {
+  it('counts turns from primary files only, tokens from every file', () => {
+    const multi = new MultiAggregator();
+    const main = multi.forFile('/p/s1.jsonl', false);
+    main.apply({ turnId: 'h1', startedAt: T0, prompt: 'hello', model: 'm' });
+    main.apply({ turnId: 'h1', usage: { input: 100, output: 10 }, completedAt: T2 });
+    main.apply({ turnId: 'h2', startedAt: T5, usage: { output: 5 } });
+    const sub = multi.forFile('/p/s1/subagents/a.jsonl', true);
+    sub.apply({ turnId: 'r1', usage: { input: 1000, output: 100, reasoning: 50 }, model: 'sub-m' });
+    sub.apply({ turnId: 'r2', usage: { input: 1000, output: 100 } });
+    sub.apply({ turnId: 'r3', usage: { input: 1000, output: 100 } });
+    const m = multi.metrics();
+    expect(m.turnCount).toBe(2);
+    expect(m.turns.map((t) => t.turnId)).toEqual(['h1', 'h2']);
+    expect(m.firstPrompt).toBe('hello');
+    expect(m.model).toBe('m');
+    expect(m.totals).toEqual({ input: 3100, cacheRead: 0, cacheWrite: 0, output: 315, reasoning: 50 });
+    expect(m.reasoningShare).toBeCloseTo(50 / 315, 6);
+    expect(m.lastLatencyMs).toBe(2000);
+    expect(m.turnsWithTime).toBe(1);
+    expect(multi.files().sort()).toEqual(['/p/s1.jsonl', '/p/s1/subagents/a.jsonl']);
+    expect(multi.forFile('/p/s1.jsonl', false)).toBe(main);
+  });
+
+  it('with no primary file yet, reports zero turns but still sums subagent tokens', () => {
+    const multi = new MultiAggregator();
+    multi.forFile('/p/x/subagents/a.jsonl', true).apply({ turnId: 'r', usage: { output: 7 } });
+    const m = multi.metrics();
+    expect(m.turnCount).toBe(0);
+    expect(m.totals.output).toBe(7);
   });
 });
