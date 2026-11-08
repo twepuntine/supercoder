@@ -1,9 +1,10 @@
 import chalk from 'chalk';
-import { writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { AgentId } from '../agents/types.js';
 import { glyphs } from '../pty/statusLine.js';
 import type { AgentState } from './agentPicker.js';
+import type { BusyAgent } from './busy.js';
+import { writeFileAtomic } from '../store/atomicWrite.js';
 
 export type MenuItem =
   | { kind: 'item'; name: string; value: string; description?: string; disabled?: boolean }
@@ -97,10 +98,38 @@ export function pruneRecent(path: string, recent: string[], exists: (dir: string
   const kept = recent.filter(exists);
   if (kept.length !== recent.length) {
     try {
-      writeFileSync(path, JSON.stringify(kept, null, 2) + '\n');
+      writeFileAtomic(path, JSON.stringify(kept, null, 2) + '\n');
     } catch {
       // best effort
     }
   }
   return kept;
+}
+
+const DISPLAY_NAMES: Record<AgentId, string> = { claude: 'Claude Code', codex: 'Codex CLI' };
+
+function ago(ms: number): string {
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  const s = Math.floor((ms % 60_000) / 1000);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+/** The page shown before a launch when something else is already working in the folder. */
+export function busyWarning(busy: BusyAgent[], o: { nowMs: number; ascii: boolean }): string {
+  const g = o.ascii ? '!' : '⚠';
+  const lines = busy.map((b) => {
+    const name = DISPLAY_NAMES[b.agent];
+    const since = b.sinceMs === null ? 'a while' : ago(Math.max(0, o.nowMs - b.sinceMs));
+    if (b.source === 'hub') return ` ${g} ${name} is running here from another supercoder (pid ${b.pid}, started ${since} ago)`;
+    if (b.source === 'claude') return ` ${g} ${name} is already running in this folder (pid ${b.pid}, started ${since} ago)`;
+    return ` ${g} ${name} wrote to its log for this folder ${since} ago, so it is probably still running`;
+  });
+  return lines.map((l) => chalk.yellow(l)).join('\n') + '\n' + chalk.dim(" Two agents editing the same files at once can corrupt each other's work.");
+}
+
+export function busyMenuChoices(): MenuItem[] {
+  return [item('Back to the menu', 'back'), item('Launch anyway', 'launch', { description: 'you accept that both may edit the same files' })];
 }

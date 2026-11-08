@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeFileAtomic } from '../store/atomicWrite.js';
 import { dirname } from 'node:path';
 import type { TokenUsage } from './types.js';
 
@@ -142,6 +143,5 @@ export function writePriceOverride(path: string, model: string, price: ModelPric
   if (price.name) entry.name = price.name;
   if (price.contextWindow !== null && price.contextWindow !== undefined) entry.contextWindow = price.contextWindow;
   const next = { ...existing, [model]: { ...(typeof existing[model] === 'object' && existing[model] !== null ? (existing[model] as object) : {}), ...entry } };
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(next, null, 2) + '\n');
+  writeFileAtomic(path, JSON.stringify(next, null, 2) + '\n');
 }

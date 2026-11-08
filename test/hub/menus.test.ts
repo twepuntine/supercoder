@@ -128,3 +128,22 @@ describe('agentMenuChoices resume rows (review fix)', () => {
     expect(n).not.toContain('Resume last Codex CLI session');
   });
 });
+
+describe('busy warning', () => {
+  const T0 = Date.parse('2026-11-08T10:00:00Z');
+  it('names each running agent, how it was seen, and how long ago; then the one-line reason', async () => {
+    const { busyWarning, busyMenuChoices } = await import('../../src/hub/menus.js');
+    const text = strip(busyWarning([
+      { agent: 'claude', pid: 1489, sinceMs: T0 - 2 * 3_600_000 - 10 * 60_000, source: 'claude' },
+      { agent: 'codex', pid: 500, sinceMs: T0 - 90_000, source: 'hub' },
+      { agent: 'codex', pid: null, sinceMs: T0 - 40_000, source: 'codex' },
+    ], { nowMs: T0, ascii: true }));
+    const lines = text.split('\n');
+    expect(lines[0]).toBe(' ! Claude Code is already running in this folder (pid 1489, started 2h 10m ago)');
+    expect(lines[1]).toBe(' ! Codex CLI is running here from another supercoder (pid 500, started 1m 30s ago)');
+    expect(lines[2]).toBe(' ! Codex CLI wrote to its log for this folder 40s ago, so it is probably still running');
+    expect(lines[3]).toBe(' Two agents editing the same files at once can corrupt each other\'s work.');
+    expect(names(busyMenuChoices())).toEqual(['Back to the menu', 'Launch anyway']);
+    expect(items(busyMenuChoices()).map((x) => x.value)).toEqual(['back', 'launch']);
+  });
+});

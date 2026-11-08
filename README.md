@@ -66,6 +66,10 @@ Inside the hub: folder prompts complete as you type (`~` works, **Tab** complete
 - **(41% thinking)** = share of output tokens that were reasoning.
 - A **bell** rings once when the cost crosses your budget, and once when a turn longer than `longTurnSeconds` finishes.
 
+## Two agents on one folder
+
+Agents launched from the hub run one at a time, and the hub never writes inside your project (it only ever creates a new project's folder and `git init`). Before every launch it also checks whether something else is already working in the folder: another supercoder (a lock under `~/.config/supercoder/locks/`), a Claude Code process whose own session marker names the folder, or a Codex log for the folder written in the last two minutes. If it finds one, you see who it is and how long it has been running, and the default answer is **Back to the menu**; **Launch anyway** is there when you know it is safe. Hub state files are written atomically, so two hubs finishing at the same instant cannot corrupt the cache. If a session leaves `.git/index.lock` behind (a git command was interrupted), the Next menu says so; supercoder never deletes it.
+
 ## Config `~/.config/supercoder/config.json`
 
 ```json

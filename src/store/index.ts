@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
+import { writeFileAtomic } from './atomicWrite.js';
 import { dirname, join, sep } from 'node:path';
 import type { AgentAdapter, AgentId } from '../agents/types.js';
 import { Aggregator, latencyMs } from '../metrics/aggregate.js';
@@ -176,8 +177,7 @@ export class SessionIndex {
   async save(): Promise<void> {
     const data: CacheFile = { version: CACHE_VERSION, pricingHash: this.pricingHash, files: Object.fromEntries(this.files), viaHub: [...this.viaHub] };
     try {
-      mkdirSync(dirname(this.cachePath), { recursive: true });
-      writeFileSync(this.cachePath, JSON.stringify(data));
+      writeFileAtomic(this.cachePath, JSON.stringify(data));
     } catch {
       // the index is a cache; a failed save only costs a re-parse next time
     }
@@ -352,6 +352,11 @@ export class SessionIndex {
     const seen = new Set<string>();
     for (const r of this.forProject(projectDir)) for (const m of r.unpricedModels ?? []) seen.add(m);
     return [...seen].sort();
+  }
+
+  /** Every log file a hub launch ever produced (persisted), so a restarted hub does not mistake its own last session for a stranger. */
+  hubFiles(): Set<string> {
+    return new Set(this.viaHub);
   }
 
   markViaHub(files: string[]): void {

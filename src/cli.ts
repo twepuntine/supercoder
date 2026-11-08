@@ -8,11 +8,12 @@ import { codexAdapter } from './agents/codex.js';
 import { defaultExec } from './agents/exec.js';
 import type { AgentAdapter, AgentId } from './agents/types.js';
 import { helpText, parseCli } from './cliArgs.js';
-import { loadConfig, paths, type Config } from './config.js';
+import { claudeSessionsDir, codexSessionsDir, loadConfig, paths, type Config } from './config.js';
 import { addPriceFlow } from './hub/addPrice.js';
 import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
+import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
 import { AgentDetector } from './hub/detect.js';
-import { nextMenuChoices, pruneRecent } from './hub/menus.js';
+import { busyMenuChoices, busyWarning, nextMenuChoices, pruneRecent } from './hub/menus.js';
 import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
 import { composePage, ENTER_ALT, LEAVE_ALT } from './hub/screen.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
@@ -23,6 +24,7 @@ import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
 import { toCsv } from './store/export.js';
 import { SessionIndex } from './store/index.js';
+import { acquireHubLock } from './store/lock.js';
 import { projectKey } from './store/projectKey.js';
 import { loadRecent, pushRecent } from './store/projects.js';
 
@@ -40,6 +42,10 @@ class Hub {
   private fullScreen = false;
   /** Printed to the normal screen on exit, so the numbers survive in the scrollback. */
   farewell: string | null = null;
+  /** Log files written by sessions this hub ran; they are not "someone else" in the busy check. */
+  readonly ranFiles = new Set<string>();
+  /** Releases the lock of the session currently running, if any; called on exit too. */
+  releaseLock: (() => void) | null = null;
 
   constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
     const info = loadPricingInfo(paths().pricing);
@@ -111,6 +117,16 @@ class Hub {
       if (args) map.set(a.id, args);
     }
     return map;
+  }
+
+  /** True when nothing else is working in `dir`, or the user chose to launch anyway. */
+  async confirmNotBusy(dir: string): Promise<boolean> {
+    const now = Date.now();
+    const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), probe: realProbe, nowMs: now, exclude: new Set([...this.ranFiles, ...this.index.hubFiles()]) });
+    if (busy.length === 0) return true;
+    this.page(dir, busyWarning(busy, { nowMs: now, ascii: this.ascii }));
+    const choice = await select({ message: 'Launch anyway?', choices: toInquirerChoices(busyMenuChoices()) });
+    return choice === 'launch';
   }
 
   historyBlock(dir: string): string {
@@ -264,8 +280,17 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
   let lastSessionId: string | null = null;
   for (;;) {
     const adapter = adapters.find((a) => a.id === agentId)!;
+    if (!(await hub.confirmNotBusy(dir))) return 'agent';
     hub.page(dir); // the agent draws over this; the meter takes the last row
-    const result = await runAgentSession(adapter, dir, hub.pricing, hub.config, [...(resumeArgs ?? []), ...hub.agentArgs]);
+    hub.releaseLock = acquireHubLock(paths().locks, dir, agentId);
+    let result: Awaited<ReturnType<typeof runAgentSession>>;
+    try {
+      result = await runAgentSession(adapter, dir, hub.pricing, hub.config, [...(resumeArgs ?? []), ...hub.agentArgs]);
+    } finally {
+      hub.releaseLock();
+      hub.releaseLock = null;
+    }
+    for (const f of result.files) hub.ranFiles.add(f);
     hub.index.markViaHub(result.files);
     hub.page(dir);
     await hub.refresh(dir);
@@ -277,7 +302,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
     const o = hub.ropts();
     const sessionBlock = renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), sessionId, o);
     hub.farewell = sessionBlock + '\n\n' + hub.historyBlock(dir);
-    let extra: string[] = [];
+    let extra: string[] = staleGitLock(dir) ? [chalk.yellow(' .git/index.lock is present: a git command was interrupted. supercoder leaves it alone; remove it if git refuses to run.')] : [];
     const states = await hub.states();
     const me = states.find((s) => s.id === agentId)!;
     const other = states.find((s) => s.id !== agentId) ?? null;
@@ -313,6 +338,7 @@ const hubRef: { hub: Hub | null } = { hub: null };
 function restore(): void {
   const hub = hubRef.hub;
   if (!hub) return;
+  hub.releaseLock?.();
   hub.leaveFullScreen();
   if (hub.farewell) out('\n' + hub.farewell + '\n');
 }
