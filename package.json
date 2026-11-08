@@ -1,5 +1,5 @@
 {
-  "name": "supercoder",
+  "name": "supercoder-cli",
   "version": "0.2.0",
   "description": "One terminal for Codex CLI and Claude Code, with a live token/cost/latency meter and per-project history",
   "directories": {

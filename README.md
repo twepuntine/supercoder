@@ -24,10 +24,10 @@ One terminal for **Codex CLI** and **Claude Code**, with the meter running.
 
 Requirements: Node 24+, macOS or Linux, and `codex` and/or `claude` on your `PATH` (both agents are themselves Node tools, so Node is already there).
 
-From npm (once published):
+From npm (the package is `supercoder-cli`; the bare name `supercoder` on npm is an unrelated project):
 
 ```bash
-npm install -g supercoder        # or:  npx supercoder
+npm install -g supercoder-cli    # or:  npx supercoder-cli   (the command is `supercoder`)
 ```
 
 From a clone:
