@@ -10,7 +10,8 @@ import { paths } from './config.js';
 import { pickAgent, type AgentState } from './hub/agentPicker.js';
 import { pickProject } from './hub/projectPicker.js';
 import { renderComparison, renderSessionBlock } from './hub/summary.js';
-import { costUsd, loadPricing } from './metrics/pricing.js';
+import { sessionCost } from './metrics/cost.js';
+import { loadPricing } from './metrics/pricing.js';
 import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
 import { SessionIndex } from './store/index.js';
@@ -71,10 +72,11 @@ async function main(): Promise<void> {
         await index.save();
 
         out();
-        out(renderSessionBlock(agent.id, result.metrics, result.elapsedMs, costUsd(pricing, result.metrics.model, result.metrics.totals)));
+        const ropts = { ascii: false, cols: process.stdout.columns || 80, pricing, asOf: null, now: new Date() };
+        out(renderSessionBlock(agent.id, result.metrics, result.elapsedMs, sessionCost(pricing, result.metrics), null, ropts));
         out();
         out(chalk.bold(` ${label}`) + chalk.dim('  — every session logged for this folder'));
-        out(renderComparison(index.totalsByAgent(dir), index.unpricedModels(dir)));
+        out(renderComparison(index.totalsByAgent(dir), index.unpricedModels(dir), ropts));
         out();
 
         const next = await select({
