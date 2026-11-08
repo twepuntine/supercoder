@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeAdapter, claudeSlug } from '../../src/agents/claude.js';
@@ -16,6 +16,19 @@ let project: string;
 let claudeRoot: string;
 let codexRoot: string;
 let cachePath: string;
+
+/** The Claude fixture with every cwd field pointed at the temp project (the adapter checks it). */
+function claudeWithCwd(cwd: string): string {
+  return readFileSync(new URL('claude.jsonl', fixtures), 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => {
+      const o = JSON.parse(l) as { cwd?: string };
+      if ('cwd' in o) o.cwd = cwd;
+      return JSON.stringify(o);
+    })
+    .join('\n') + '\n';
+}
 
 function spied(adapter: AgentAdapter): AgentAdapter & { parseLine: ReturnType<typeof vi.fn> } {
   const spy = vi.fn(adapter.parseLine.bind(adapter));
@@ -35,7 +48,7 @@ beforeEach(() => {
   // Claude: one session file in the project's slug directory
   const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
   mkdirSync(slugDir, { recursive: true });
-  copyFileSync(new URL('claude.jsonl', fixtures), join(slugDir, 's1.jsonl'));
+  writeFileSync(join(slugDir, 's1.jsonl'), claudeWithCwd(projectKey(project)));
 
   // Codex: one rollout for this project, one for another cwd
   const day = join(codexRoot, '2026', '11', '07');
@@ -143,7 +156,7 @@ describe('SessionIndex', () => {
   it('a subagent transcript folds into its parent session: counted in tokens, not as a session', async () => {
     const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
     mkdirSync(join(slugDir, 's1', 'subagents'), { recursive: true });
-    copyFileSync(new URL('claude.jsonl', fixtures), join(slugDir, 's1', 'subagents', 'agent-x.jsonl'));
+    writeFileSync(join(slugDir, 's1', 'subagents', 'agent-x.jsonl'), claudeWithCwd(projectKey(project)));
     const { idx } = make();
     await idx.refresh(project);
     const row = idx.totalsByAgent(project).find((r) => r.agent === 'claude')!;
