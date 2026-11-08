@@ -35,7 +35,7 @@ describe('costUsd', () => {
 });
 
 describe('loadPricing override', () => {
-  it('override file wins and null cache fields fall back to 0.1× / 1.25× input', () => {
+  it('override file wins and null cache fields fall back to 0.1× input (read) and 0 (write, non-Claude)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
     tmp.push(dir);
     const file = join(dir, 'pricing.json');
@@ -43,8 +43,8 @@ describe('loadPricing override', () => {
     const merged = loadPricing(file);
     expect(findPrice(merged, 'gpt-6-astra')!.input).toBe(1.25);
     expect(findPrice(merged, 'claude-opus-5-5')!.input).toBe(4); // bundled entries kept
-    // 1.25 + 0.125 (cacheRead) + 1.5625 (cacheWrite) + 10
-    expect(costUsd(merged, 'gpt-6-astra', oneOfEach)).toBeCloseTo(1.25 + 0.125 + 1.5625 + 10, 6);
+    // 1.25 + 0.125 (cacheRead) + 0 (cacheWrite: OpenAI does not bill it) + 10
+    expect(costUsd(merged, 'gpt-6-astra', oneOfEach)).toBeCloseTo(1.25 + 0.125 + 0 + 10, 6);
   });
   it('a missing or invalid override file is ignored', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
