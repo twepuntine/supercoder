@@ -1,6 +1,7 @@
 import { select, Separator } from '@inquirer/prompts';
 import chalk from 'chalk';
 import type { AgentId, DetectResult, LoginStatus } from '../agents/types.js';
+import { agentMenuChoices, type MenuItem } from './menus.js';
 
 export interface AgentState {
   id: AgentId;
@@ -9,48 +10,35 @@ export interface AgentState {
   login: LoginStatus;
 }
 
-export type AgentChoice = { agent: AgentId } | { login: AgentId } | { changeProject: true } | { quit: true };
+export type AgentChoice =
+  | { agent: AgentId }
+  | { login: AgentId }
+  | { history: true }
+  | { price: string }
+  | { changeProject: true }
+  | { quit: true };
 
-function loginLabel(s: LoginStatus): string {
-  switch (s) {
-    case 'logged-in':
-      return chalk.green('● logged in');
-    case 'logged-out':
-      return chalk.yellow('○ not logged in');
-    default:
-      return chalk.dim('? login unknown');
-  }
+/** MenuItem[] → what @inquirer/select wants. */
+export function toInquirerChoices(items: MenuItem[]): (Separator | { name: string; value: string; description?: string; disabled?: boolean })[] {
+  return items.map((it) =>
+    it.kind === 'sep'
+      ? new Separator(it.label ? chalk.dim(`── ${it.label} ──`) : chalk.dim('──'))
+      : { name: it.name, value: it.value, ...(it.description ? { description: it.description } : {}), ...(it.disabled ? { disabled: true } : {}) },
+  );
 }
 
-function agentLine(s: AgentState): string {
-  const version = s.detect.version ? chalk.dim(` ${s.detect.version}`) : '';
-  if (!s.detect.installed) return `${s.displayName.padEnd(12)} ${chalk.red('✗ not installed')}`;
-  return `${s.displayName.padEnd(12)}${version.padEnd(12)} ${loginLabel(s.login)}`;
-}
-
-export async function pickAgent(states: AgentState[], projectLabel: string): Promise<AgentChoice> {
-  const choices: (Separator | { name: string; value: string; disabled?: boolean | string })[] = states.map((s) => ({
-    name: agentLine(s),
-    value: `agent:${s.id}`,
-    // the label already says "not installed"; `true` keeps inquirer from appending its own tag
-    disabled: s.detect.installed ? false : true,
-  }));
-  const loggedOut = states.filter((s) => s.detect.installed && s.login !== 'logged-in');
-  choices.push(new Separator());
-  if (loggedOut.length) choices.push({ name: 'Log in to an agent', value: 'login' });
-  choices.push({ name: 'Change project', value: 'project' });
-  choices.push({ name: 'Quit', value: 'quit' });
-
-  const answer = await select({ message: `${projectLabel} — pick an agent`, choices, pageSize: 12 });
+export async function pickAgent(
+  states: AgentState[],
+  projectLabel: string,
+  opts: { unpriced: string[]; hasHistory: boolean; ascii: boolean } = { unpriced: [], hasHistory: false, ascii: false },
+): Promise<AgentChoice> {
+  const { items, banner } = agentMenuChoices({ states, ...opts });
+  if (banner) process.stdout.write(banner + '\n');
+  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 12 });
   if (answer === 'quit') return { quit: true };
   if (answer === 'project') return { changeProject: true };
-  if (answer === 'login') {
-    const which = await select({
-      message: 'Log in to',
-      choices: loggedOut.map((s) => ({ name: s.displayName, value: s.id })),
-    });
-    return { login: which };
-  }
+  if (answer === 'history') return { history: true };
+  if (answer.startsWith('price:')) return { price: answer.slice('price:'.length) };
   const id = answer.slice('agent:'.length) as AgentId;
   const state = states.find((s) => s.id === id)!;
   if (state.login === 'logged-out') return { login: id };

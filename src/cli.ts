@@ -53,6 +53,7 @@ async function main(): Promise<void> {
       const choice = await pickAgent(await agentStates(), label);
       if ('quit' in choice) return;
       if ('changeProject' in choice) continue project;
+      if ('history' in choice || 'price' in choice) continue; // wired in the next task
 
       if ('login' in choice) {
         const adapter = adapters.find((a) => a.id === choice.login)!;
