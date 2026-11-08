@@ -150,4 +150,19 @@ Last 10 sessions (from "Show history" or `--history`):
 
 ## Verification
 
-*(filled in after the last task)*
+Automated: `npm test` → 20 files, 177 tests green (bar formatting and truncation, pricing metadata and provider fallbacks, per-turn cost and multi-file aggregation, adapter prompts/ids/resume, per-model history rows and windows, CSV export, config, renderers, CLI args, meter decisions, menu builders, runner integration under a real pty); `npm run typecheck` clean; `npm run build`.
+
+End to end (2026-11-08, this Mac, built CLI driven inside an outer pty by the headless-xterm harness; both agents logged in; project `~/Projects/sc-e2e`):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `--help`, `--version` (0.2.0), `--history <dir>`, `--history --json`, `--export csv`, `supercoder nonsense` → help + exit 2 | PASS |
+| 2 | `supercoder ~/Projects/sc-e2e` → history block (windows line, per-model rows, split tokens, display names, caption) then the agent menu, no project menu | PASS |
+| 3 | `supercoder` run from inside `sc-e2e` → project menu with **This folder  sc-e2e** first, recents below, real separators | PASS |
+| 4 | Claude session: bar `claude · Fable 5.1 │ ctx 57.5k 6% │ in 2  out 98  cache 57.5k │ ~$0.31 +$0.31 │ turn 3.3s · 30 tok/s │ up 23s`; `+$` flash present then gone after ~5 s; two-row session block with `id`; Next menu starts with **Resume this Claude Code session**; Resume reopens the same conversation (earlier prompt and `e2e-ok` visible); exit; quit | PASS |
+| 5 | Codex session: bar `codex · GPT-6 Astra │ ctx 44.1k 17% │ in 370  out 57  cache 43.8k │ no price │ turn 7.8s · 7 tok/s │ up 30s` — context window taken from the log (258,400), `no price` for the unpriced model, no cost flash by design; session block + Next menu with Resume and "Run this project in Claude Code now" | PASS (first run flagged two checks that were harness timing; re-run clean) |
+| 6 | Agent menu → **Add a price for gpt-6-astra** → prompts → override written → history re-rendered with `~$` on the Codex row (the harness deletes the made-up price afterwards) | PASS |
+| 7 | 50-column terminal → short bar ` claude 2/98 ~$0.31` | PASS |
+| 8 | Login flow | not exercised (would log the user out); covered by unit tests of `loginCommand`, `meter:false`, and the menu builders |
+
+Observed: both agents still show first-run dialogs in fresh folders (Claude trust; Codex update + "Trust and continue"); Codex emits its usage record a moment before `task_complete`, so for a second the bar shows tokens with `turn —`.
