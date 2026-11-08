@@ -26,12 +26,34 @@ function num(x: unknown): number {
   return typeof x === 'number' && Number.isFinite(x) ? x : 0;
 }
 
-/** A user line is a human prompt unless its content carries a tool_result block. */
-function isHumanPrompt(message: Record<string, unknown>): boolean {
+/** Harness-generated user content that is not something the human typed. */
+const NOT_HUMAN = /^\s*<(command-name|local-command-stdout|local-command-caveat|task-notification|system-reminder)>/;
+
+function leadingText(content: unknown): string | null {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return null;
+  for (const b of content) {
+    if (typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'text') {
+      const t = (b as { text?: unknown }).text;
+      return typeof t === 'string' ? t : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * A user line is a human prompt unless it is a tool return, a meta/sidechain record, or
+ * harness-injected text (slash-command records, task notifications, system reminders).
+ */
+function isHumanPrompt(o: Record<string, unknown>, message: Record<string, unknown>): boolean {
+  if (o.isMeta === true || o.isSidechain === true) return false;
   const content = message.content;
-  if (typeof content === 'string') return true;
-  if (!Array.isArray(content)) return false;
-  return !content.some((b) => typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'tool_result');
+  if (Array.isArray(content) && content.some((b) => typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'tool_result')) {
+    return false;
+  }
+  const text = leadingText(content);
+  if (text === null) return false;
+  return !NOT_HUMAN.test(text);
 }
 
 function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
@@ -41,7 +63,7 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
   const st = state(ctx);
 
   if (o.type === 'user' && message) {
-    if (!isHumanPrompt(message)) return [];
+    if (!isHumanPrompt(o, message)) return [];
     const turnId = str(o.promptId) ?? str(o.uuid);
     if (!turnId) return [];
     st.currentTurnId = turnId;

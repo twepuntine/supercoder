@@ -107,7 +107,7 @@ describe('SessionIndex', () => {
     expect(idx.forProject(project).find((r) => r.agent === 'claude')!.turnCount).toBe(3);
   });
 
-  it('a codex file for another cwd is skipped on later refreshes even when it grows', async () => {
+  it('a codex file for another cwd is not parsed for this project, even when it grows', async () => {
     const { idx, codex } = make();
     await idx.refresh(project);
     codex.parseLine.mockClear();
@@ -117,6 +117,51 @@ describe('SessionIndex', () => {
     const touchedOther = codex.parseLine.mock.calls.some((c) => (c[1] as { file: string }).file.endsWith('rollout-b.jsonl'));
     expect(touchedOther).toBe(false);
     expect(idx.forProject(project).filter((r) => r.agent === 'codex').length).toBe(1);
+  });
+
+  it('indexing one project never hides another project\'s sessions (either order, and after save/load)', async () => {
+    const other = '/somewhere/else';
+    const { idx } = make();
+    await idx.refresh(project);
+    await idx.refresh(other);
+    expect(idx.forProject(project).filter((r) => r.agent === 'codex').length).toBe(1);
+    expect(idx.forProject(other).filter((r) => r.agent === 'codex').length).toBe(1);
+    await idx.save();
+
+    const again = make().idx;
+    await again.load();
+    await again.refresh(other);
+    expect(again.forProject(other).filter((r) => r.agent === 'codex').length).toBe(1);
+
+    const reversed = new SessionIndex({ cachePath: join(root, 'cfg2', 'index.json'), adapters: [claudeAdapter, codexAdapter], pricing: loadPricing() });
+    await reversed.refresh(other);
+    await reversed.refresh(project);
+    expect(reversed.forProject(project).filter((r) => r.agent === 'codex').length).toBe(1);
+    expect(reversed.forProject(other).filter((r) => r.agent === 'codex').length).toBe(1);
+  });
+
+  it('a subagent transcript folds into its parent session: counted in tokens, not as a session', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    mkdirSync(join(slugDir, 's1', 'subagents'), { recursive: true });
+    copyFileSync(new URL('claude.jsonl', fixtures), join(slugDir, 's1', 'subagents', 'agent-x.jsonl'));
+    const { idx } = make();
+    await idx.refresh(project);
+    const row = idx.totalsByAgent(project).find((r) => r.agent === 'claude')!;
+    expect(row.sessions).toBe(1);
+    expect(row.totals.output).toBe((457 + 1041) * 2);
+    expect(row.estCostUsd).not.toBeNull();
+  });
+
+  it('an empty transcript (no assistant lines) does not count as a session or null the cost', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    writeFileSync(join(slugDir, 'empty.jsonl'), JSON.stringify({ type: 'ai-title', title: 'x' }) + '\n');
+    const { idx } = make();
+    await idx.refresh(project);
+    const row = idx.totalsByAgent(project).find((r) => r.agent === 'claude')!;
+    expect(row.sessions).toBe(1);
+    expect(row.estCostUsd).not.toBeNull();
+    // only the Codex fixture's model is unpriced; the empty Claude file adds nothing
+    expect(idx.unpricedModels(project)).toEqual(['gpt-6-astra']);
   });
 
   it('totalsByAgent groups, sums and prices', async () => {

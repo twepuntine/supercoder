@@ -26,7 +26,10 @@ export function scrollRegion(rows: number): string {
 const SPLIT_TAIL = /\x1b(\[[0-9;?]*)?$/;
 const ALT_SCREEN = /\x1b\[\?(?:1049|47|1047)[hl]/g;
 const FULL_CLEAR = /\x1b\[2J/g;
-const SET_REGION = /\x1b\[(?:\d+(?:;\d+)?)?r/g;
+// Only a bare reset (which means "the whole real screen") is rewritten. A child's explicit
+// region (Codex scrolls history into one above its composer) is bounded by the rows−1 screen
+// it believes it has, so it can never reach the bar row and must pass through unchanged.
+const RESET_REGION = /\x1b\[r/g;
 
 export function filterChildOutput(chunk: string, st: FilterState, region: { rows: number }): string {
   let s = st.carry + chunk;
@@ -40,5 +43,5 @@ export function filterChildOutput(chunk: string, st: FilterState, region: { rows
   return s
     .replace(ALT_SCREEN, '')
     .replace(FULL_CLEAR, () => regionClear(region.rows))
-    .replace(SET_REGION, () => scrollRegion(region.rows));
+    .replace(RESET_REGION, () => scrollRegion(region.rows));
 }

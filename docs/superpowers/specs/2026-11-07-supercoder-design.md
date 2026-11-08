@@ -45,7 +45,8 @@ A terminal hub that wraps the two AI coding agents the user already uses, **Code
 
 ## Definitions
 
-- **Turn** = one human prompt through to the final answer, including every tool call in between, for both agents. Codex: `task_started → task_complete` for one `turn_id`. Claude: all lines sharing one `promptId`; start = earliest user line with that `promptId`, end = last assistant line with it.
+- **Turn** = one human prompt through to the final answer, including every tool call in between, for both agents. Codex: `task_started → task_complete` for one `turn_id`. Claude: a `user` line opens a turn (`turnId = promptId`) only when a human typed it: not a `tool_result` return, not `isMeta` or `isSidechain`, and not harness-injected text (`<command-name>` slash-command records, `<local-command-stdout>`, `<local-command-caveat>`, `<task-notification>`, `<system-reminder>`). Assistant lines carry no `promptId` and attach to the currently open turn, so a reply provoked by a task notification folds into the human turn it interrupted. Start = that user line's timestamp, end = last assistant line before the next human prompt.
+- **Session** (history table) = one primary transcript with at least one turn. Claude subagent transcripts (`<sessionId>/subagents/*.jsonl`) count toward tokens and cost but not as sessions; empty transcripts (title-only files) count toward nothing.
 - **Latency** = wall time of a turn. **tok/s** = turn output tokens ÷ turn duration. The bar shows the last turn; summaries show averages over turns that have both timestamps.
 - **input** = *uncached* input tokens for both agents (Codex adapter subtracts `cached_input_tokens`; Claude's `input_tokens` is already uncached). **cacheRead**, **cacheWrite**, **output**, **reasoning** tracked separately.
 - **Hub session** = one launch of an agent from the hub. It may span several agent log files (Claude `/clear`, Codex `/new`, resume). "Run again" is a fresh launch.
@@ -148,7 +149,7 @@ pricing.json             bundled default prices
 
 Control sequences observed from the children and how the runner must treat them:
 
-- **Claude Code** emits `CSI r` (reset scroll region) at startup and exit, enters the alt screen (`CSI ?1049h`) and clears with `CSI 2J`. The runner swallows `?1049h/l`, rewrites `2J` as a per-line clear of rows 1..rows−1 plus cursor home, and **re-emits its own scroll region whenever the child sends `CSI r` or `CSI a;b r`** (swallowing the child's).
+- **Claude Code** emits `CSI r` (reset scroll region) at startup and exit, enters the alt screen (`CSI ?1049h`) and clears with `CSI 2J`. The runner swallows `?1049h/l`, rewrites `2J` as a per-line clear of rows 1..rows−1 plus cursor home, and **replaces a bare `CSI r` with its own scroll region**. A child's explicit `CSI a;b r` passes through unchanged: Codex sets a region above its composer to scroll history into, and since the child believes the screen is rows−1 tall such a region can never reach the bar row. (The first implementation rewrote those too, which fought Codex's history scrolling; fixed in the final review.)
 - **Codex CLI** emits `CSI J` (erase to end of screen) on resize and on exit, and synchronized-output markers `CSI ?2026h/l`, OSC 0 (title) and OSC 7501. `CSI J` wipes the bar row until the next repaint (≤ 50 ms): accepted flicker. Everything else passes through.
 - Neither agent needs the headless-xterm fallback.
 
@@ -173,9 +174,11 @@ End to end (2026-11-07, this Mac, built CLI driven inside an outer pty by a head
 | 4 | jq over the Claude transcript (distinct `requestId`): output 109, input 34, cache read 86,977 + write 28,221 = 115.2k, one `promptId` | matches |
 | 5 | Codex CLI: same prompt → bar `in 22.2k  out 60  cache 21.9k │ — │ last 4.6s · 13 tok/s`, model `gpt-6-astra`, cost `—` with footnote; jq Σ(input−cached) = 22,227, cached 21,888, output 60, 1 `task_complete` | PASS / matches |
 | 6 | `codex exec` run directly in the folder, then hub: Codex row shows **2** sessions | PASS |
-| 7 | Existing folder never used through the hub (this repo): Claude history appears (2 sessions, 21 + 1 turns, incl. a subagent transcript); first index of ~360 Codex files took 44 ms | PASS |
+| 7 | Existing folder never used through the hub (this repo): Claude history appears — 1 session, 6 human turns, two subagent transcripts folded into its tokens (37.6M, ~$32.02) but not counted as sessions; first index over ~370 Codex files took 54 ms. (Before the review fixes this row read "2 sessions, 21 + 1 turns": slash-command records and task notifications were being counted as turns and the subagent file as a session.) | PASS |
 | 8 | Log out / log in flow | **not exercised** — would log the user out of Codex; the login path is covered by unit tests for `loginCommand` and the runner's `meter: false` mode |
 
 Observed while verifying (not defects in the hub): both agents show first-run dialogs in a new folder (Claude trust, Codex update + trust) and drop or misread keystrokes sent within ~1 s of a dialog appearing; Codex can be redirected to another folder from its own pickers, in which case its session is correctly **not** counted for the launch folder; any session an agent writes for the folder while a launch is open is counted (a concurrent `codex exec` showed up on the bar), which is the intended "what did this folder cost" semantics.
 
 Change made as a result of E2E: the CLI ignores `SIGINT` at the process level, because a double Ctrl-C used to quit Codex could land its second keystroke on the hub after Codex had exited and kill it before the summary printed.
+
+Changes made as a result of the final code review (all test-first, suite 98/98): the history cache now records which project each log file belongs to, so indexing one project no longer hides another's sessions (cache format v2; a v1 cache is discarded on load); only a bare `CSI r` is rewritten by the output filter; Claude turn starts exclude meta, sidechain and harness-injected user lines; subagent and empty transcripts no longer count as sessions or null the cost column. The Codex end-to-end scenario was re-run after the filter change (see row 5).

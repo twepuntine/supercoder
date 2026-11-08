@@ -69,6 +69,39 @@ describe('claudeAdapter.parseLine', () => {
     expect(m.turns[0].usage.output).toBe(200);
   });
 
+  const userLine = (over: Record<string, unknown>) =>
+    JSON.stringify({ type: 'user', uuid: 'u-' + Math.random().toString(36).slice(2), promptId: 'p-' + Math.random().toString(36).slice(2), timestamp: '2026-01-01T00:00:00.000Z', message: { role: 'user', content: 'hi' }, ...over });
+  const assistantLine = (requestId: string, output: number) =>
+    JSON.stringify({ type: 'assistant', requestId, timestamp: '2026-01-01T00:00:05.000Z', message: { model: 'm', usage: { input_tokens: 1, output_tokens: output } } });
+
+  it('meta lines and slash-command records are not human prompts', () => {
+    const m = run([
+      userLine({ isMeta: true }),
+      userLine({ message: { role: 'user', content: '<command-name>/plan</command-name>\n<command-message>plan</command-message>' } }),
+      userLine({ message: { role: 'user', content: '<local-command-stdout>ok</local-command-stdout>' } }),
+      userLine({ message: { role: 'user', content: '<local-command-caveat>x</local-command-caveat>\n<command-name>/plan</command-name>' } }),
+    ]);
+    expect(m.turnCount).toBe(0);
+  });
+
+  it('a task notification does not open a turn; the reply it provokes folds into the current one', () => {
+    const m = run([
+      userLine({ promptId: 'p-human' }),
+      assistantLine('r1', 10),
+      userLine({ promptId: 'p-notif', message: { role: 'user', content: '<task-notification>\n<task-id>abc</task-id>\n</task-notification>' } }),
+      assistantLine('r2', 5),
+    ]);
+    expect(m.turnCount).toBe(1);
+    expect(m.turns[0].turnId).toBe('p-human');
+    expect(m.turns[0].usage.output).toBe(15);
+  });
+
+  it('a sidechain (subagent) user line does not open a turn', () => {
+    const m = run([userLine({ promptId: 'p-human' }), userLine({ isSidechain: true, promptId: 'p-side' }), assistantLine('r1', 3)]);
+    expect(m.turnCount).toBe(1);
+    expect(m.turns[0].usage.output).toBe(3);
+  });
+
   it('falls back to the user uuid when promptId is missing', () => {
     const line = JSON.stringify({ type: 'user', uuid: 'u-1', timestamp: '2026-01-01T00:00:00.000Z', message: { role: 'user', content: 'hi' } });
     const m = run([line]);

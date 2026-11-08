@@ -15,10 +15,13 @@ describe('filterChildOutput', () => {
     expect(regionClear(3)).toBe('\x1b[1;1H\x1b[2K\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2K\x1b[1;1H');
   });
 
-  it('replaces the child resetting or setting the scroll region with ours', () => {
+  it('replaces a bare scroll-region reset with ours, but leaves explicit sub-regions alone', () => {
     expect(f('\x1b[r', 23)).toBe('\x1b[1;23r');
-    expect(f('\x1b[5;40r', 23)).toBe('\x1b[1;23r');
     expect(f('x\x1b[ry', 23)).toBe('x\x1b[1;23ry');
+    // Codex sets a region above its composer to scroll history into; the child believes the
+    // screen is rows−1 tall, so its explicit regions never reach the bar row.
+    expect(f('\x1b[5;20r', 23)).toBe('\x1b[5;20r');
+    expect(f('\x1b[1;23r', 23)).toBe('\x1b[1;23r');
   });
 
   it('passes colours, cursor moves, OSC titles and sync markers through untouched', () => {
