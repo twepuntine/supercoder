@@ -32,7 +32,10 @@ export interface Turn {
 }
 
 export interface SessionMetrics {
+  /** Turns counted as the human's (primary transcripts). */
   turns: Turn[];
+  /** Every turn that carries tokens to price, subagent transcripts included. Same as `turns` for one file. */
+  costTurns: Turn[];
   turnCount: number;
   totals: TokenUsage;
   model: string | null;

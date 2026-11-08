@@ -24,7 +24,7 @@ function average(xs: number[]): number | null {
 }
 
 /** Fold a list of turns (already merged) into session metrics; totals may be overridden by a caller that owns more files. */
-export function metricsFromTurns(turns: Turn[], totalsOverride?: ReturnType<typeof emptyUsage>): SessionMetrics {
+export function metricsFromTurns(turns: Turn[], totalsOverride?: ReturnType<typeof emptyUsage>, costTurns: Turn[] = turns): SessionMetrics {
   const totals = totalsOverride ?? turns.reduce((acc, t) => addUsage(acc, t.usage), emptyUsage());
   const latencies = turns.map(latencyMs).filter((x): x is number => x !== null);
   const rates = turns.map(tokPerSec).filter((x): x is number => x !== null);
@@ -34,6 +34,7 @@ export function metricsFromTurns(turns: Turn[], totalsOverride?: ReturnType<type
   const firstWithPrompt = turns.find((t) => t.prompt);
   return {
     turns,
+    costTurns,
     turnCount: turns.length,
     totals,
     model: lastWithModel?.model ?? null,
@@ -104,11 +105,24 @@ export class MultiAggregator {
 
   metrics(): SessionMetrics {
     const primaryTurns: Turn[] = [];
+    const allTurns: Turn[] = [];
     let totals = emptyUsage();
     for (const { agg, isSubagent } of this.perFile.values()) {
       totals = addUsage(totals, agg.totals());
-      if (!isSubagent) primaryTurns.push(...agg.turnList());
+      const list = agg.turnList();
+      allTurns.push(...list);
+      if (!isSubagent) primaryTurns.push(...list);
     }
-    return metricsFromTurns(primaryTurns, totals);
+    return metricsFromTurns(primaryTurns, totals, allTurns);
   }
+}
+
+/** completedAt of the newest timed primary turn — "the last moment the agent answered". */
+export function latestCompletedAt(m: SessionMetrics): string | null {
+  let best: string | null = null;
+  for (const t of m.turns) {
+    if (latencyMs(t) === null || !t.completedAt) continue;
+    if (best === null || t.completedAt > best) best = t.completedAt;
+  }
+  return best;
 }

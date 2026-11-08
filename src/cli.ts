@@ -17,6 +17,7 @@ import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
 import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
+import { readFirstLine } from './metrics/tailer.js';
 import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
 import { toCsv } from './store/export.js';
@@ -37,10 +38,24 @@ class Hub {
 
   constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
     const info = loadPricingInfo(paths().pricing);
+    if (info.warning) process.stderr.write(chalk.yellow(`supercoder: ${info.warning}\n`));
     this.pricing = info.table;
     this.asOf = info.asOf;
     this.index = new SessionIndex({ cachePath: paths().index, adapters, pricing: this.pricing });
     this.detector = new AgentDetector(adapters, defaultExec, config.detectTimeoutMs);
+  }
+
+  /** Agents whose newest session in this folder can be reopened, with the arguments to do it. */
+  resumable(dir: string): Map<AgentId, string[]> {
+    const out = new Map<AgentId, string[]>();
+    for (const a of adapters) {
+      const file = this.index.lastSessionFile(dir, a.id);
+      if (!file) continue;
+      const first = readFirstLine(file);
+      const args = first === null ? null : a.resumeArgs(file, first);
+      if (args) out.set(a.id, args);
+    }
+    return out;
   }
 
   ropts(): RenderOpts {
@@ -189,9 +204,15 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
       agentId = agentArg;
       agentArg = null;
     } else {
-      const choice = await pickAgent(states, label, { unpriced: hub.index.unpricedModels(dir), hasHistory, ascii: hub.ascii });
+      const resumable = hub.resumable(dir);
+      const choice = await pickAgent(states, label, { unpriced: hub.index.unpricedModels(dir), hasHistory, ascii: hub.ascii, resumable: [...resumable.keys()] });
       if ('quit' in choice) return 'quit';
       if ('changeProject' in choice) return 'project';
+      if ('resumeLast' in choice) {
+        const result = await sessionLoop(hub, dir, choice.resumeLast, resumable.get(choice.resumeLast) ?? null);
+        if (result !== 'agent') return result;
+        continue;
+      }
       if ('history' in choice) {
         out();
         out(hub.sessionsBlock(dir));
@@ -229,18 +250,23 @@ async function loginFlow(hub: Hub, dir: string, id: AgentId): Promise<void> {
 }
 
 /** Run an agent, show the summary, and handle the Next menu until the user leaves this agent. */
-async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId): Promise<Flow | 'agent'> {
+async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialResumeArgs: string[] | null = null): Promise<Flow | 'agent'> {
   let agentId = startAgent;
-  let resumeArgs: string[] | null = null;
+  let resumeArgs: string[] | null = initialResumeArgs;
+  let lastSessionId: string | null = null;
   for (;;) {
     const adapter = adapters.find((a) => a.id === agentId)!;
     const result = await runAgentSession(adapter, dir, hub.pricing, hub.config, [...(resumeArgs ?? []), ...hub.agentArgs]);
     hub.index.markViaHub(result.files);
     await hub.refresh(dir);
+    // A resumed session that got no new prompt writes nothing to its log; keep offering the session we came from.
+    const sessionId: string | null = result.sessionId ?? (resumeArgs ? lastSessionId : null);
+    const canResumeArgs = result.resumeArgs ?? resumeArgs;
+    lastSessionId = sessionId;
 
     const o = hub.ropts();
     out();
-    out(renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), result.sessionId, o));
+    out(renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), sessionId, o));
     out();
     out(hub.historyBlock(dir));
     out();
@@ -251,7 +277,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId): Promise<
     for (;;) {
       const next = await select({
         message: 'Next',
-        choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: result.resumeArgs !== null, hasHistory: true })),
+        choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: canResumeArgs !== null, hasHistory: true })),
         pageSize: 10,
       });
       if (next === 'quit') return 'quit';
@@ -264,7 +290,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId): Promise<
         continue;
       }
       if (next === 'resume') {
-        resumeArgs = result.resumeArgs;
+        resumeArgs = canResumeArgs;
       } else if (next.startsWith('other:')) {
         agentId = next.slice('other:'.length) as AgentId;
         resumeArgs = null;

@@ -1,5 +1,5 @@
 import { costUsd, type PricingTable } from './pricing.js';
-import type { SessionMetrics, Turn } from './types.js';
+import { hasUsage, type SessionMetrics, type Turn } from './types.js';
 
 export interface CostResult {
   /** Priced subset in USD; null only when nothing at all could be priced. */
@@ -18,7 +18,8 @@ export function sessionCost(table: PricingTable, m: SessionMetrics): CostResult 
   let usd = 0;
   let priced = 0;
   let unpriced = 0;
-  for (const t of m.turns) {
+  for (const t of m.costTurns) {
+    if (!hasUsage(t.usage)) continue; // a prompt with no reply costs nothing, whatever the model
     const c = turnCost(table, t, m.model);
     if (c === null) unpriced++;
     else {
@@ -36,7 +37,7 @@ export function sumCosts(parts: CostResult[]): CostResult {
   let any = false;
   let partial = false;
   for (const p of parts) {
-    if (p.usd === null) partial = partial || parts.length > 0;
+    if (p.usd === null) partial = true;
     else {
       usd += p.usd;
       any = true;

@@ -40,8 +40,11 @@ export function decideMeter(i: MeterInputs): MeterDecision {
   const lastTurnCostUsd = lastWithUsage ? turnCost(i.pricing, lastWithUsage, m.model) : null;
 
   const overBudget = i.config.budgetUsd !== null && cost.usd !== null && cost.usd >= i.config.budgetUsd;
+  const showDelta = i.lastTurnCompletedAt !== null && i.now - i.lastTurnCompletedAt < DELTA_VISIBLE_MS;
+  // A turn counts as "finished" once the agent has been quiet for the delta window; the alert is
+  // keyed on completed turns so the next human prompt cannot re-trigger it.
   const longTurn = m.lastLatencyMs !== null && m.lastLatencyMs >= i.config.longTurnSeconds * 1000 && m.turnsWithTime > 0;
-  const longTurnPending = longTurn && m.turnCount > i.longTurnAlertedFor;
+  const longTurnPending = longTurn && !showDelta && m.turnsWithTime > i.longTurnAlertedFor;
 
   const ringBudget = overBudget && !i.budgetAlerted;
   const ringLong = longTurnPending;
@@ -56,7 +59,7 @@ export function decideMeter(i: MeterInputs): MeterDecision {
       estCostUsd: cost.usd ?? (priced ? 0 : null),
       priced,
       lastTurnCostUsd,
-      showDelta: i.lastTurnCompletedAt !== null && i.now - i.lastTurnCompletedAt < DELTA_VISIBLE_MS,
+      showDelta,
       lastTurnMs: m.lastLatencyMs,
       lastTokPerSec: m.lastTokPerSec,
       contextTokens: m.lastContextTokens,
@@ -67,6 +70,6 @@ export function decideMeter(i: MeterInputs): MeterDecision {
     },
     ringBell: i.config.bell && (ringBudget || ringLong),
     budgetAlerted: i.budgetAlerted || overBudget,
-    longTurnAlertedFor: longTurnPending ? m.turnCount : i.longTurnAlertedFor,
+    longTurnAlertedFor: longTurnPending ? m.turnsWithTime : i.longTurnAlertedFor,
   };
 }

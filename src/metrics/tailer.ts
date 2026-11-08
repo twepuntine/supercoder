@@ -68,7 +68,7 @@ function readRange(path: string, start: number, end: number): Buffer | null {
 }
 
 /** First complete line of a file, or null if no newline has been written yet. */
-function readFirstLine(path: string): string | null {
+export function readFirstLine(path: string): string | null {
   const CHUNK = 64 * 1024;
   let pos = 0;
   let acc = Buffer.alloc(0);

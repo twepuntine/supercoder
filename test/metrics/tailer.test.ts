@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { followDir, type FollowEvent, type Follower } from '../../src/metrics/tailer.js';
+import { followDir, readFirstLine, type FollowEvent, type Follower } from '../../src/metrics/tailer.js';
 
 const dirs: string[] = [];
 const followers: Follower[] = [];
@@ -115,5 +115,17 @@ describe('followDir', () => {
     writeFileSync(join(dir, 'a.jsonl'), '{"n":1}\n');
     await new Promise((r) => setTimeout(r, 200));
     expect(events.length).toBe(0);
+  });
+});
+
+describe('readFirstLine', () => {
+  it('returns the first complete line from disk, or null when there is no newline yet', () => {
+    const dir = tmp();
+    const f = join(dir, 'a.jsonl');
+    writeFileSync(f, '{"first":1}\n{"second":2}\n');
+    expect(readFirstLine(f)).toBe('{"first":1}');
+    writeFileSync(join(dir, 'partial.jsonl'), '{"no newline"');
+    expect(readFirstLine(join(dir, 'partial.jsonl'))).toBeNull();
+    expect(readFirstLine(join(dir, 'missing.jsonl'))).toBeNull();
   });
 });

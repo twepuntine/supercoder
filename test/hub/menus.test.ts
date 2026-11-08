@@ -118,3 +118,13 @@ describe('pruneRecent', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(['/a', '/b']);
   });
 });
+
+describe('agentMenuChoices resume rows (review fix)', () => {
+  it('offers "Resume last <agent> session" for agents with a resumable last session', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex], unpriced: [], hasHistory: true, ascii: false, resumable: ['claude'] });
+    const n = names(xs);
+    expect(n.indexOf('Resume last Claude Code session')).toBe(3); // after the two agents and the separator
+    expect(items(xs).find((x) => x.value === 'resume:claude')).toBeTruthy();
+    expect(n).not.toContain('Resume last Codex CLI session');
+  });
+});

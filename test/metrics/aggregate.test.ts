@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Aggregator, MultiAggregator, latencyMs, tokPerSec } from '../../src/metrics/aggregate.js';
+import { Aggregator, MultiAggregator, latencyMs, latestCompletedAt, tokPerSec } from '../../src/metrics/aggregate.js';
 import { addUsage, emptyUsage } from '../../src/metrics/types.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
@@ -153,5 +153,33 @@ describe('MultiAggregator', () => {
     const m = multi.metrics();
     expect(m.turnCount).toBe(0);
     expect(m.totals.output).toBe(7);
+  });
+});
+
+describe('MultiAggregator cost turns and latest activity (review fixes)', () => {
+  it('exposes every file\'s turns for pricing, primary turns for counting', () => {
+    const multi = new MultiAggregator();
+    multi.forFile('/p/s.jsonl', false).apply({ turnId: 'h', model: 'claude-opus-5-5', usage: { output: 1_000_000 } });
+    multi.forFile('/p/s/subagents/a.jsonl', true).apply({ turnId: 'r', model: 'claude-opus-5-5', usage: { output: 1_000_000 } });
+    const m = multi.metrics();
+    expect(m.turnCount).toBe(1);
+    expect(m.costTurns.length).toBe(2);
+    expect(new Aggregator().metrics().costTurns).toEqual([]);
+    const single = new Aggregator();
+    single.apply({ turnId: 'x', usage: { output: 1 } });
+    const sm = single.metrics();
+    expect(sm.costTurns).toBe(sm.turns);
+  });
+
+  it('latestCompletedAt follows the newest timed turn as assistant lines keep arriving', () => {
+    const a = new Aggregator();
+    a.apply({ turnId: 't1', startedAt: T0 });
+    expect(latestCompletedAt(a.metrics())).toBeNull();
+    a.apply({ turnId: 't1', completedAt: T2, usage: { output: 1 } });
+    expect(latestCompletedAt(a.metrics())).toBe(T2);
+    a.apply({ turnId: 't1', completedAt: T5, usage: { output: 1 } });
+    expect(latestCompletedAt(a.metrics())).toBe(T5);
+    a.apply({ turnId: 't2', startedAt: T5 });
+    expect(latestCompletedAt(a.metrics())).toBe(T5); // t2 not timed yet
   });
 });

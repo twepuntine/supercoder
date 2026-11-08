@@ -5,7 +5,7 @@ import type { AgentAdapter, AgentId } from '../agents/types.js';
 import { Aggregator, latencyMs } from '../metrics/aggregate.js';
 import { sessionCost, sumCosts, turnCost, type CostResult } from '../metrics/cost.js';
 import type { PricingTable } from '../metrics/pricing.js';
-import { addUsage, emptyUsage, type TokenUsage } from '../metrics/types.js';
+import { addUsage, emptyUsage, hasUsage, type TokenUsage } from '../metrics/types.js';
 import { projectKey } from './projectKey.js';
 
 export interface SessionRecord {
@@ -238,7 +238,8 @@ export class SessionIndex {
     const starts = m.turns.map((t) => t.startedAt).filter((x): x is string => !!x).sort();
     const ends = m.turns.map((t) => t.completedAt).filter((x): x is string => !!x).sort();
     const unpriced = new Set<string>();
-    for (const t of m.turns) {
+    for (const t of m.costTurns) {
+      if (!hasUsage(t.usage)) continue;
       const model = t.model ?? m.model;
       if (model && turnCost(this.pricing, t, m.model) === null) unpriced.add(model);
     }

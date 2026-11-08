@@ -20,6 +20,8 @@ export interface PricingInfo {
   table: PricingTable;
   /** ISO date the bundled table was last checked. */
   asOf: string | null;
+  /** Set when the user's override file exists but could not be read as JSON. */
+  warning: string | null;
 }
 
 // Works both from src/ (tsx) and dist/ (tsc): the file sits two levels up either way.
@@ -65,11 +67,14 @@ export function loadPricingInfo(userOverridePath?: string): PricingInfo {
   const bundledRaw = readRaw(BUNDLED_URL);
   const table: PricingTable = {};
   for (const [k, v] of entriesOf(bundledRaw)) table[k] = normalize(v);
-  if (userOverridePath) {
-    for (const [k, v] of entriesOf(readRaw(userOverridePath))) table[k] = normalize(v, table[k]);
+  let warning: string | null = null;
+  if (userOverridePath && existsSync(userOverridePath)) {
+    const raw = readRaw(userOverridePath);
+    if (raw === null) warning = `could not read ${userOverridePath} as JSON; using bundled prices only`;
+    for (const [k, v] of entriesOf(raw)) table[k] = normalize(v, table[k]);
   }
   const asOf = bundledRaw && typeof bundledRaw._asOf === 'string' ? bundledRaw._asOf : null;
-  return { table, asOf };
+  return { table, asOf, warning };
 }
 
 export function loadPricing(userOverridePath?: string): PricingTable {

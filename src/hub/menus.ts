@@ -49,7 +49,7 @@ function loginLabel(s: AgentState, ascii: boolean): string {
 }
 
 /** Agent menu: installed/login state per agent, then history, price and navigation actions. */
-export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; hasHistory: boolean; ascii: boolean }): { items: MenuItem[]; banner: string | null } {
+export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[] }): { items: MenuItem[]; banner: string | null } {
   const g = glyphs(i.ascii);
   const out: MenuItem[] = [];
   const nameCol = Math.max(12, ...i.states.map((s) => s.displayName.length + 1));
@@ -64,6 +64,10 @@ export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; 
     out.push(item(`${name}${chalk.dim(version)}${loginLabel(s, i.ascii)}`, `agent:${s.id}`, description ? { description } : {}));
   }
   out.push(sep());
+  for (const id of i.resumable ?? []) {
+    const s = i.states.find((x) => x.id === id);
+    if (s?.detect.installed) out.push(item(`Resume last ${s.displayName} session`, `resume:${id}`));
+  }
   if (i.hasHistory) out.push(item('Show history (last 10 sessions)', 'history'));
   for (const m of i.unpriced) out.push(item(`Add a price for ${m}`, `price:${m}`, { description: 'writes ~/.config/supercoder/pricing.json' }));
   out.push(item('Change project', 'project'));

@@ -2,9 +2,9 @@ import { sep } from 'node:path';
 import type { AgentAdapter, ParseContext } from './agents/types.js';
 import { defaultConfig, type Config } from './config.js';
 import { decideMeter } from './meter.js';
-import { MultiAggregator } from './metrics/aggregate.js';
+import { MultiAggregator, latestCompletedAt } from './metrics/aggregate.js';
 import type { PricingTable } from './metrics/pricing.js';
-import { followDir } from './metrics/tailer.js';
+import { followDir, readFirstLine } from './metrics/tailer.js';
 import type { SessionMetrics } from './metrics/types.js';
 import { runInPty } from './pty/runner.js';
 import { formatStatusLine } from './pty/statusLine.js';
@@ -42,7 +42,7 @@ export async function runAgentSession(
   const firstLines = new Map<string, string>();
   const started = Date.now();
   let lastTurnCompletedAt: number | null = null;
-  let completedTurns = 0;
+  let lastActivity: string | null = null;
   let budgetAlerted = false;
   let longTurnAlertedFor = 0;
 
@@ -64,9 +64,11 @@ export async function runAgentSession(
     const events = adapter.parseLine(line, ctx);
     if (!events.length) return;
     for (const ev of events) agg.apply(ev);
-    const timed = multi.metrics().turnsWithTime;
-    if (timed > completedTurns) {
-      completedTurns = timed;
+    // Every assistant line of the current turn refreshes this, so the "+$" stays up while a
+    // multi-step turn progresses and for a few seconds after its last answer.
+    const activity = latestCompletedAt(multi.metrics());
+    if (activity !== null && activity !== lastActivity) {
+      lastActivity = activity;
       lastTurnCompletedAt = Date.now();
     }
   });
@@ -100,7 +102,8 @@ export async function runAgentSession(
 
   const files = multi.files();
   const primaryFile = files.find((f) => !f.includes(SUBAGENT_SEGMENT)) ?? null;
-  const first = primaryFile ? firstLines.get(primaryFile) ?? '' : '';
+  // The tailer starts mid-file for a pre-existing transcript (e.g. after a resume); the session id lives on line 1.
+  const first = primaryFile ? readFirstLine(primaryFile) ?? firstLines.get(primaryFile) ?? '' : '';
   return {
     metrics: multi.metrics(),
     elapsedMs: Date.now() - started,

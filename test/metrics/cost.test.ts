@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Aggregator } from '../../src/metrics/aggregate.js';
+import { Aggregator, MultiAggregator } from '../../src/metrics/aggregate.js';
 import { sessionCost, turnCost } from '../../src/metrics/cost.js';
 import { loadPricing } from '../../src/metrics/pricing.js';
 import { emptyUsage } from '../../src/metrics/types.js';
@@ -45,5 +45,23 @@ describe('sessionCost', () => {
     const m = session([{ model: 'claude-sonnet-5-5', output: M }, { output: M }]);
     expect(sessionCost(t, m)).toEqual({ usd: expect.closeTo(10 + 10, 6), partial: false });
     expect(sessionCost(t, new Aggregator().metrics())).toEqual({ usd: 0, partial: false });
+  });
+});
+
+describe('sessionCost review fixes', () => {
+  it('prices every file\'s turns (subagents included)', () => {
+    const multi = new MultiAggregator();
+    multi.forFile('/p/s.jsonl', false).apply({ turnId: 'h', model: 'claude-opus-5-5', usage: { output: M } });
+    multi.forFile('/p/s/subagents/a.jsonl', true).apply({ turnId: 'r', model: 'claude-opus-5-5', usage: { output: M } });
+    expect(sessionCost(t, multi.metrics())).toEqual({ usd: expect.closeTo(40, 6), partial: false });
+  });
+  it('a prompt-only turn (no usage, no model) costs nothing and is not "unpriced"', () => {
+    const a = new Aggregator();
+    a.apply({ turnId: 'abandoned', startedAt: '2026-01-01T00:00:00.000Z' });
+    a.apply({ turnId: 'real', model: 'claude-opus-5-5', usage: { output: M } });
+    expect(sessionCost(t, a.metrics())).toEqual({ usd: expect.closeTo(20, 6), partial: false });
+    const only = new Aggregator();
+    only.apply({ turnId: 'abandoned', startedAt: '2026-01-01T00:00:00.000Z' });
+    expect(sessionCost(t, only.metrics())).toEqual({ usd: 0, partial: false });
   });
 });

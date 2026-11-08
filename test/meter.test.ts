@@ -71,19 +71,20 @@ describe('decideMeter', () => {
     expect(decideMeter(inputs({}, { budgetUsd: 5 })).state.overBudget).toBe(false);
   });
 
-  it('rings once per long turn', () => {
-    const d1 = decideMeter(inputs({}, { longTurnSeconds: 30 }));
+  it('rings once per long turn (after the agent has gone quiet)', () => {
+    const quiet = Date.parse(T40) + 6000;
+    const d1 = decideMeter(inputs({ now: quiet }, { longTurnSeconds: 30 }));
     expect(d1.ringBell).toBe(true);
     expect(d1.longTurnAlertedFor).toBe(1);
-    const d2 = decideMeter(inputs({ longTurnAlertedFor: 1 }, { longTurnSeconds: 30 }));
+    const d2 = decideMeter(inputs({ now: quiet, longTurnAlertedFor: 1 }, { longTurnSeconds: 30 }));
     expect(d2.ringBell).toBe(false);
-    const short = decideMeter(inputs({ metrics: metricsFor('claude-opus-5-5', { turnMs: 10_000 }) }, { longTurnSeconds: 30 }));
+    const short = decideMeter(inputs({ now: quiet, metrics: metricsFor('claude-opus-5-5', { turnMs: 10_000 }) }, { longTurnSeconds: 30 }));
     expect(short.ringBell).toBe(false);
     expect(short.longTurnAlertedFor).toBe(0);
   });
 
   it('never rings when the bell is off', () => {
-    const d = decideMeter(inputs({}, { bell: false, budgetUsd: 0.1, longTurnSeconds: 30 }));
+    const d = decideMeter(inputs({ now: Date.parse(T40) + 6000 }, { bell: false, budgetUsd: 0.1, longTurnSeconds: 30 }));
     expect(d.state.overBudget).toBe(true);
     expect(d.ringBell).toBe(false);
     expect(d.budgetAlerted).toBe(true);
@@ -110,5 +111,27 @@ describe('decideMeter', () => {
     expect(d.state.contextTokens).toBe(44_100);
     expect(d.state.style).toBe('dim');
     expect(d.state.ascii).toBe(true);
+  });
+});
+
+describe('decideMeter review fixes', () => {
+  it('the long-turn bell waits for the turn to go quiet and does not ring again when the next turn opens', () => {
+    // still active (delta window): no ring yet
+    const active = decideMeter(inputs({ now: Date.parse(T40) + 1000 }, { longTurnSeconds: 30 }));
+    expect(active.ringBell).toBe(false);
+    expect(active.longTurnAlertedFor).toBe(0);
+    // quiet for 5 s: ring once
+    const quiet = decideMeter(inputs({ now: Date.parse(T40) + 6000 }, { longTurnSeconds: 30 }));
+    expect(quiet.ringBell).toBe(true);
+    expect(quiet.longTurnAlertedFor).toBe(1);
+    // next human prompt opens turn 2 while lastLatency still belongs to turn 1: no second ring
+    const m = metricsFor('claude-opus-5-5');
+    const a = new Aggregator();
+    for (const tr of m.turns) { a.apply({ turnId: tr.turnId, startedAt: tr.startedAt, model: tr.model, usage: tr.usage }); a.apply({ turnId: tr.turnId, completedAt: tr.completedAt }); }
+    a.apply({ turnId: 't2', startedAt: '2026-01-01T00:01:00.000Z' });
+    const next = decideMeter(inputs({ metrics: a.metrics(), now: Date.parse(T40) + 60_000, longTurnAlertedFor: 1 }, { longTurnSeconds: 30 }));
+    expect(next.state.lastTurnMs).toBe(40_000);
+    expect(next.ringBell).toBe(false);
+    expect(next.longTurnAlertedFor).toBe(1);
   });
 });

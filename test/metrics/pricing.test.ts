@@ -108,3 +108,15 @@ describe('pricing metadata (v2)', () => {
     expect(loadPricingInfo(join(dir, 'bad.json')).asOf).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
+
+describe('pricing override warnings', () => {
+  it('a corrupt override yields a warning naming the file; a missing one does not', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sc-pricing-'));
+    tmp.push(dir);
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, '{ not json');
+    expect(loadPricingInfo(bad).warning).toContain(bad);
+    expect(loadPricingInfo(join(dir, 'missing.json')).warning).toBeNull();
+    expect(loadPricingInfo().warning).toBeNull();
+  });
+});

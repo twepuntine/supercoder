@@ -14,6 +14,7 @@ export type AgentChoice =
   | { agent: AgentId }
   | { login: AgentId }
   | { history: true }
+  | { resumeLast: AgentId }
   | { price: string }
   | { changeProject: true }
   | { quit: true };
@@ -30,7 +31,7 @@ export function toInquirerChoices(items: MenuItem[]): (Separator | { name: strin
 export async function pickAgent(
   states: AgentState[],
   projectLabel: string,
-  opts: { unpriced: string[]; hasHistory: boolean; ascii: boolean } = { unpriced: [], hasHistory: false, ascii: false },
+  opts: { unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[] } = { unpriced: [], hasHistory: false, ascii: false },
 ): Promise<AgentChoice> {
   const { items, banner } = agentMenuChoices({ states, ...opts });
   if (banner) process.stdout.write(banner + '\n');
@@ -38,6 +39,7 @@ export async function pickAgent(
   if (answer === 'quit') return { quit: true };
   if (answer === 'project') return { changeProject: true };
   if (answer === 'history') return { history: true };
+  if (answer.startsWith('resume:')) return { resumeLast: answer.slice('resume:'.length) as AgentId };
   if (answer.startsWith('price:')) return { price: answer.slice('price:'.length) };
   const id = answer.slice('agent:'.length) as AgentId;
   const state = states.find((s) => s.id === id)!;
