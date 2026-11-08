@@ -1,0 +1,105 @@
+import type { TurnEvent } from '../metrics/types.js';
+import { parseJsonObject, type AgentAdapter, type ParseContext } from './types.js';
+
+/** Claude Code names a project's transcript directory after its cwd with every non-alphanumeric char → '-'. */
+export function claudeSlug(projectDir: string): string {
+  return projectDir.replace(/[^A-Za-z0-9]/g, '-');
+}
+
+interface ClaudeState {
+  seenRequestIds: Set<string>;
+  currentTurnId: string | null;
+}
+
+function state(ctx: ParseContext): ClaudeState {
+  if (!ctx.state.claude) ctx.state.claude = { seenRequestIds: new Set<string>(), currentTurnId: null } satisfies ClaudeState;
+  return ctx.state.claude as ClaudeState;
+}
+
+function str(x: unknown): string | undefined {
+  return typeof x === 'string' && x.length > 0 ? x : undefined;
+}
+function num(x: unknown): number {
+  return typeof x === 'number' && Number.isFinite(x) ? x : 0;
+}
+
+/** A user line is a human prompt unless its content carries a tool_result block. */
+function isHumanPrompt(message: Record<string, unknown>): boolean {
+  const content = message.content;
+  if (typeof content === 'string') return true;
+  if (!Array.isArray(content)) return false;
+  return !content.some((b) => typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'tool_result');
+}
+
+function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
+  const o = parseJsonObject(line);
+  if (!o) return [];
+  const message = typeof o.message === 'object' && o.message !== null ? (o.message as Record<string, unknown>) : null;
+  const st = state(ctx);
+
+  if (o.type === 'user' && message) {
+    if (!isHumanPrompt(message)) return [];
+    const turnId = str(o.promptId) ?? str(o.uuid);
+    if (!turnId) return [];
+    st.currentTurnId = turnId;
+    const ev: TurnEvent = { turnId };
+    const ts = str(o.timestamp);
+    if (ts) ev.startedAt = ts;
+    return [ev];
+  }
+
+  if (o.type === 'assistant' && message) {
+    const requestId = str(o.requestId);
+    if (requestId) {
+      if (st.seenRequestIds.has(requestId)) return [];
+      st.seenRequestIds.add(requestId);
+    }
+    const turnId = st.currentTurnId ?? requestId ?? str(o.uuid);
+    if (!turnId) return [];
+    const usage = typeof message.usage === 'object' && message.usage !== null ? (message.usage as Record<string, unknown>) : {};
+    const details = typeof usage.output_tokens_details === 'object' && usage.output_tokens_details !== null
+      ? (usage.output_tokens_details as Record<string, unknown>)
+      : {};
+    const ev: TurnEvent = {
+      turnId,
+      usage: {
+        input: num(usage.input_tokens),
+        cacheRead: num(usage.cache_read_input_tokens),
+        cacheWrite: num(usage.cache_creation_input_tokens),
+        output: num(usage.output_tokens),
+        reasoning: num(details.thinking_tokens),
+      },
+    };
+    const ts = str(o.timestamp);
+    if (ts) ev.completedAt = ts;
+    const model = str(message.model);
+    if (model) ev.model = model;
+    return [ev];
+  }
+
+  return [];
+}
+
+function sessionCwd(line: string): string | null {
+  const o = parseJsonObject(line);
+  if (!o || (o.type !== 'user' && o.type !== 'assistant')) return null;
+  return str(o.cwd) ?? null;
+}
+
+function notImplemented(): never {
+  throw new Error('not implemented until Task 9');
+}
+
+export const claudeAdapter: AgentAdapter = {
+  id: 'claude',
+  displayName: 'Claude Code',
+  detect: notImplemented,
+  loginStatus: notImplemented,
+  loginCommand: notImplemented,
+  launch: notImplemented,
+  newContext(file, projectDir) {
+    return { file, projectDir, state: {} };
+  },
+  parseLine,
+  sessionCwd,
+};
