@@ -52,5 +52,13 @@
   "os": [
     "darwin",
     "linux"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/twepuntine/supercoder.git"
+  },
+  "homepage": "https://github.com/twepuntine/supercoder#readme",
+  "bugs": {
+    "url": "https://github.com/twepuntine/supercoder/issues"
+  }
 }
