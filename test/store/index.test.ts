@@ -40,9 +40,18 @@ beforeEach(() => {
   // Codex: one rollout for this project, one for another cwd
   const day = join(codexRoot, '2026', '11', '07');
   mkdirSync(day, { recursive: true });
-  const codexLines = readFileSync(new URL('codex.jsonl', fixtures), 'utf8');
-  writeFileSync(join(day, 'rollout-a.jsonl'), codexLines.replaceAll('"cwd":"/p"', `"cwd":${JSON.stringify(projectKey(project))}`));
-  writeFileSync(join(day, 'rollout-b.jsonl'), codexLines.replaceAll('"cwd":"/p"', '"cwd":"/somewhere/else"'));
+  const withCwd = (cwd: string) =>
+    readFileSync(new URL('codex.jsonl', fixtures), 'utf8')
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l) => {
+        const o = JSON.parse(l) as { payload?: { cwd?: string } };
+        if (o.payload && 'cwd' in o.payload) o.payload.cwd = cwd;
+        return JSON.stringify(o);
+      })
+      .join('\n') + '\n';
+  writeFileSync(join(day, 'rollout-a.jsonl'), withCwd(projectKey(project)));
+  writeFileSync(join(day, 'rollout-b.jsonl'), withCwd('/somewhere/else'));
 });
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
