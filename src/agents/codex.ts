@@ -1,4 +1,7 @@
+import { codexSessionsDir } from '../config.js';
 import type { TokenUsage, TurnEvent } from '../metrics/types.js';
+import { projectKey } from '../store/projectKey.js';
+import { detectBinary } from './exec.js';
 import { parseJsonObject, type AgentAdapter, type ParseContext } from './types.js';
 
 interface CodexState {
@@ -95,17 +98,36 @@ function sessionCwd(line: string): string | null {
   return payload ? str(payload.cwd) ?? null : null;
 }
 
-function notImplemented(): never {
-  throw new Error('not implemented until Task 9');
-}
-
 export const codexAdapter: AgentAdapter = {
   id: 'codex',
   displayName: 'Codex CLI',
-  detect: notImplemented,
-  loginStatus: notImplemented,
-  loginCommand: notImplemented,
-  launch: notImplemented,
+  detect(exec) {
+    // "codex-cli 0.166.0" → "0.166.0"
+    return detectBinary(exec, 'codex', (out) => /(\d+\.\d+\.\d+[^\s]*)/.exec(out)?.[1]);
+  },
+  async loginStatus(exec) {
+    const r = await exec('codex', ['login', 'status']);
+    const text = `${r.stdout}\n${r.stderr}`;
+    if (/not logged in/i.test(text)) return 'logged-out';
+    if (/logged in/i.test(text)) return 'logged-in';
+    return 'unknown';
+  },
+  loginCommand() {
+    return { cmd: 'codex', args: ['login'] };
+  },
+  launch(projectDir) {
+    const key = projectKey(projectDir);
+    return {
+      cmd: 'codex',
+      args: [],
+      logDir: codexSessionsDir(),
+      recursive: true,
+      accept: (_file, firstLine) => {
+        const cwd = sessionCwd(firstLine);
+        return cwd !== null && projectKey(cwd) === key;
+      },
+    };
+  },
   newContext(file, projectDir) {
     return { file, projectDir, state: {} };
   },

@@ -1,4 +1,7 @@
+import { join } from 'node:path';
+import { claudeProjectsDir } from '../config.js';
 import type { TurnEvent } from '../metrics/types.js';
+import { detectBinary } from './exec.js';
 import { parseJsonObject, type AgentAdapter, type ParseContext } from './types.js';
 
 /** Claude Code names a project's transcript directory after its cwd with every non-alphanumeric char → '-'. */
@@ -86,17 +89,32 @@ function sessionCwd(line: string): string | null {
   return str(o.cwd) ?? null;
 }
 
-function notImplemented(): never {
-  throw new Error('not implemented until Task 9');
-}
-
 export const claudeAdapter: AgentAdapter = {
   id: 'claude',
   displayName: 'Claude Code',
-  detect: notImplemented,
-  loginStatus: notImplemented,
-  loginCommand: notImplemented,
-  launch: notImplemented,
+  detect(exec) {
+    // "2.1.319 (Claude Code)" → "2.1.319"
+    return detectBinary(exec, 'claude', (out) => out.trim().split(/\s+/)[0] || undefined);
+  },
+  async loginStatus(exec) {
+    const r = await exec('claude', ['auth', 'status']);
+    if (r.code === 127) return 'unknown';
+    const o = parseJsonObject(r.stdout.trim());
+    if (!o || typeof o.loggedIn !== 'boolean') return 'unknown';
+    return o.loggedIn ? 'logged-in' : 'logged-out';
+  },
+  loginCommand() {
+    return { cmd: 'claude', args: ['auth', 'login'] };
+  },
+  launch(projectDir) {
+    return {
+      cmd: 'claude',
+      args: [],
+      logDir: join(claudeProjectsDir(), claudeSlug(projectDir)),
+      recursive: true,
+      accept: () => true,
+    };
+  },
   newContext(file, projectDir) {
     return { file, projectDir, state: {} };
   },
