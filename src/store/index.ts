@@ -2,12 +2,14 @@ import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, st
 import { dirname, join, sep } from 'node:path';
 import type { AgentAdapter, AgentId } from '../agents/types.js';
 import { Aggregator, latencyMs } from '../metrics/aggregate.js';
-import { costUsd, type PricingTable } from '../metrics/pricing.js';
+import { sessionCost, sumCosts, turnCost, type CostResult } from '../metrics/cost.js';
+import type { PricingTable } from '../metrics/pricing.js';
 import { addUsage, emptyUsage, type TokenUsage } from '../metrics/types.js';
 import { projectKey } from './projectKey.js';
 
 export interface SessionRecord {
   agent: AgentId;
+  /** Most recent model seen in the file. */
   model: string | null;
   projectDir: string;
   file: string;
@@ -20,20 +22,38 @@ export interface SessionRecord {
   viaHub: boolean;
   /** A Claude subagent transcript (…/<sessionId>/subagents/*.jsonl): part of a session, not one itself. */
   isSubagent: boolean;
+  sessionId: string | null;
+  firstPrompt: string | null;
+  /** Σ per turn at each turn's model; null when nothing could be priced. */
+  estCostUsd: number | null;
+  costPartial: boolean;
+  turnsWithTime: number;
+  sumTurnMs: number;
+  /** Models of turns in this file that have no usable price. */
+  unpricedModels?: string[];
 }
 
 export interface AgentTotals {
   agent: AgentId;
-  /** Most frequent model across the sessions. */
   model: string | null;
-  /** Primary transcripts with at least one turn; subagent and empty files are not sessions. */
+  /** Primary transcripts with at least one turn. */
   sessions: number;
-  /** Everything the agent logged for the folder, subagents included. */
+  /** Every token the agent logged for this (agent, model), subagents included. */
   totals: TokenUsage;
-  /** null when any file with usage has no usable price. */
   estCostUsd: number | null;
-  avgLatencyMs: number | null;
+  costPartial: boolean;
+  /** Σ turn time ÷ Σ timed turns, across primary sessions. */
+  avgTurnMs: number | null;
+  /** Σ output ÷ Σ turn seconds. */
   avgTokPerSec: number | null;
+  /** kept for older callers; equal to avgTurnMs */
+  avgLatencyMs: number | null;
+}
+
+export interface Windows {
+  today: CostResult;
+  week: CostResult;
+  all: CostResult;
 }
 
 interface CacheEntry {
@@ -46,11 +66,12 @@ interface CacheEntry {
 }
 
 interface CacheFile {
-  version: 2;
+  version: 3;
   files: Record<string, CacheEntry>;
   viaHub: string[];
 }
 
+const CACHE_VERSION = 3;
 const SUBAGENT_SEGMENT = `${sep}subagents${sep}`;
 
 function listJsonl(dir: string, out: string[] = []): string[] {
@@ -101,12 +122,16 @@ function mostFrequent(xs: (string | null)[]): string | null {
   return best;
 }
 
-function mean(xs: number[]): number | null {
-  return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
-}
-
 function totalTokens(u: TokenUsage): number {
   return u.input + u.cacheRead + u.cacheWrite + u.output;
+}
+
+function costOf(r: SessionRecord): CostResult {
+  return { usd: r.estCostUsd, partial: r.costPartial };
+}
+
+function isPrimary(r: SessionRecord): boolean {
+  return !r.isSubagent && r.turnCount > 0;
 }
 
 /** Index over the agents' own log trees, cached by file size + mtime. Read-only toward the logs. */
@@ -116,6 +141,8 @@ export class SessionIndex {
   private readonly pricing: PricingTable;
   private files = new Map<string, CacheEntry>();
   private viaHub = new Set<string>();
+  /** Called once per file parsed during refresh (progress reporting). */
+  onProgress: ((done: number, total: number) => void) | null = null;
 
   constructor(opts: { cachePath: string; adapters: AgentAdapter[]; pricing: PricingTable }) {
     this.cachePath = opts.cachePath;
@@ -127,7 +154,7 @@ export class SessionIndex {
     try {
       const raw = JSON.parse(readFileSync(this.cachePath, 'utf8')) as Partial<CacheFile>;
       // Older cache layouts are dropped rather than migrated; the index is only a cache.
-      if (raw.version !== 2 || typeof raw.files !== 'object' || raw.files === null) return;
+      if (raw.version !== CACHE_VERSION || typeof raw.files !== 'object' || raw.files === null) return;
       this.files = new Map(Object.entries(raw.files));
       this.viaHub = new Set(Array.isArray(raw.viaHub) ? raw.viaHub : []);
       for (const e of this.files.values()) if (e.record) e.record.viaHub = this.viaHub.has(e.record.file);
@@ -137,51 +164,60 @@ export class SessionIndex {
   }
 
   async save(): Promise<void> {
-    const data: CacheFile = { version: 2, files: Object.fromEntries(this.files), viaHub: [...this.viaHub] };
-    mkdirSync(dirname(this.cachePath), { recursive: true });
-    writeFileSync(this.cachePath, JSON.stringify(data));
+    const data: CacheFile = { version: CACHE_VERSION, files: Object.fromEntries(this.files), viaHub: [...this.viaHub] };
+    try {
+      mkdirSync(dirname(this.cachePath), { recursive: true });
+      writeFileSync(this.cachePath, JSON.stringify(data));
+    } catch {
+      // the index is a cache; a failed save only costs a re-parse next time
+    }
   }
 
   /** Scan both log roots for sessions of this project, re-parsing only files that changed. */
   async refresh(projectDir: string): Promise<void> {
     const key = projectKey(projectDir);
+    const work: { adapter: AgentAdapter; file: string; accept: (file: string, first: string) => boolean }[] = [];
     for (const adapter of this.adapters) {
       const spec = adapter.launch(key);
-      for (const file of listJsonl(spec.logDir)) {
-        let st;
-        try {
-          st = statSync(file);
-        } catch {
-          continue;
-        }
-        const prev = this.files.get(file);
-        // Known to belong to a different project: its contents can't change that; skip without reading.
-        if (prev && prev.project !== null && prev.project !== key) {
-          if (prev.size !== st.size || prev.mtimeMs !== st.mtimeMs) this.files.set(file, { ...prev, size: st.size, mtimeMs: st.mtimeMs });
-          continue;
-        }
-        // Unchanged since we last looked, and either already parsed for this project or unreadable: nothing to do.
-        if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs && (prev.record !== null || prev.project === null)) continue;
-        const first = readFirstLine(file);
-        if (first === null) continue; // nothing complete written yet; look again next time
-        if (!spec.accept(file, first)) {
-          const cwd = adapter.sessionCwd(first);
-          this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, project: cwd ? projectKey(cwd) : null, record: null });
-          continue;
-        }
-        let text: string;
-        try {
-          text = readFileSync(file, 'utf8');
-        } catch {
-          continue;
-        }
-        const record = this.parse(adapter, key, file, text);
-        this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, project: key, record });
+      for (const file of listJsonl(spec.logDir)) work.push({ adapter, file, accept: spec.accept });
+    }
+    let done = 0;
+    for (const { adapter, file, accept } of work) {
+      done++;
+      let st;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
       }
+      const prev = this.files.get(file);
+      if (prev && prev.project !== null && prev.project !== key) {
+        if (prev.size !== st.size || prev.mtimeMs !== st.mtimeMs) this.files.set(file, { ...prev, size: st.size, mtimeMs: st.mtimeMs });
+        continue;
+      }
+      if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs && (prev.record !== null || prev.project === null)) continue;
+      const first = readFirstLine(file);
+      if (first === null) continue;
+      if (!accept(file, first)) {
+        const cwd = adapter.sessionCwd(first);
+        this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, project: cwd ? projectKey(cwd) : null, record: null });
+        continue;
+      }
+      let text: string;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch {
+        continue;
+      }
+      const record = this.parse(adapter, key, file, first, text);
+      this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, project: key, record });
+      this.onProgress?.(done, work.length);
+      // let a progress line paint between files
+      await new Promise<void>((r) => setImmediate(r));
     }
   }
 
-  private parse(adapter: AgentAdapter, key: string, file: string, text: string): SessionRecord {
+  private parse(adapter: AgentAdapter, key: string, file: string, firstLine: string, text: string): SessionRecord {
     const ctx = adapter.newContext(file, key);
     const agg = new Aggregator();
     for (const line of text.split('\n')) {
@@ -189,8 +225,14 @@ export class SessionIndex {
       for (const ev of adapter.parseLine(line, ctx)) agg.apply(ev);
     }
     const m = agg.metrics();
+    const cost = sessionCost(this.pricing, m);
     const starts = m.turns.map((t) => t.startedAt).filter((x): x is string => !!x).sort();
     const ends = m.turns.map((t) => t.completedAt).filter((x): x is string => !!x).sort();
+    const unpriced = new Set<string>();
+    for (const t of m.turns) {
+      const model = t.model ?? m.model;
+      if (model && turnCost(this.pricing, t, m.model) === null) unpriced.add(model);
+    }
     return {
       agent: adapter.id,
       model: m.model,
@@ -204,6 +246,13 @@ export class SessionIndex {
       avgTokPerSec: m.avgTokPerSec,
       viaHub: this.viaHub.has(file),
       isSubagent: file.includes(SUBAGENT_SEGMENT),
+      sessionId: adapter.sessionId(file, firstLine),
+      firstPrompt: m.firstPrompt,
+      estCostUsd: cost.usd,
+      costPartial: cost.partial,
+      turnsWithTime: m.turnsWithTime,
+      sumTurnMs: m.sumTurnMs,
+      unpricedModels: [...unpriced],
     };
   }
 
@@ -215,40 +264,82 @@ export class SessionIndex {
     return out.sort((a, b) => (a.startedAt ?? '').localeCompare(b.startedAt ?? ''));
   }
 
+  /** One row per (agent, model). Subagent and empty files join the row of their model, else the agent's main row. */
   totalsByAgent(projectDir: string): AgentTotals[] {
     const records = this.forProject(projectDir);
     const rows: AgentTotals[] = [];
     for (const adapter of this.adapters) {
       const rs = records.filter((r) => r.agent === adapter.id);
-      const primary = rs.filter((r) => !r.isSubagent && r.turnCount > 0);
-      const withUsage = rs.filter((r) => totalTokens(r.totals) > 0);
-      if (!primary.length && !withUsage.length) continue;
-      const model = mostFrequent(primary.map((r) => r.model)) ?? mostFrequent(rs.map((r) => r.model));
-      let cost: number | null = 0;
-      for (const r of withUsage) {
-        const c = costUsd(this.pricing, r.model ?? model, r.totals);
-        if (c === null) { cost = null; break; }
-        cost += c;
+      if (!rs.length) continue;
+      const groups = new Map<string, SessionRecord[]>();
+      const keyOf = (m: string | null) => m ?? '';
+      for (const r of rs.filter(isPrimary)) {
+        const k = keyOf(r.model);
+        groups.set(k, [...(groups.get(k) ?? []), r]);
       }
-      rows.push({
-        agent: adapter.id,
-        model,
-        sessions: primary.length,
-        totals: rs.reduce((acc, r) => addUsage(acc, r.totals), emptyUsage()),
-        estCostUsd: cost,
-        avgLatencyMs: mean(primary.map((r) => r.avgLatencyMs).filter((x): x is number => x !== null)),
-        avgTokPerSec: mean(primary.map((r) => r.avgTokPerSec).filter((x): x is number => x !== null)),
+      const mainKey = groups.size
+        ? [...groups.entries()].sort((a, b) => b[1].length - a[1].length)[0][0]
+        : keyOf(mostFrequent(rs.map((r) => r.model)));
+      for (const r of rs.filter((r) => !isPrimary(r))) {
+        if (totalTokens(r.totals) === 0) continue;
+        const k = groups.has(keyOf(r.model)) ? keyOf(r.model) : mainKey;
+        groups.set(k, [...(groups.get(k) ?? []), r]);
+      }
+      const agentRows: AgentTotals[] = [];
+      for (const [k, grp] of groups) {
+        const primary = grp.filter(isPrimary);
+        const turnsWithTime = primary.reduce((a, r) => a + r.turnsWithTime, 0);
+        const sumTurnMs = primary.reduce((a, r) => a + r.sumTurnMs, 0);
+        const output = primary.reduce((a, r) => a + r.totals.output, 0);
+        const cost = sumCosts(grp.map(costOf));
+        agentRows.push({
+          agent: adapter.id,
+          model: k || null,
+          sessions: primary.length,
+          totals: grp.reduce((acc, r) => addUsage(acc, r.totals), emptyUsage()),
+          estCostUsd: cost.usd,
+          costPartial: cost.partial,
+          avgTurnMs: turnsWithTime ? sumTurnMs / turnsWithTime : null,
+          avgTokPerSec: sumTurnMs > 0 && output > 0 ? output / (sumTurnMs / 1000) : null,
+          avgLatencyMs: turnsWithTime ? sumTurnMs / turnsWithTime : null,
+        });
+      }
+      agentRows.sort((a, b) => {
+        if (a.model === null) return 1;
+        if (b.model === null) return -1;
+        return (b.estCostUsd ?? -1) - (a.estCostUsd ?? -1);
       });
+      rows.push(...agentRows);
     }
     return rows;
+  }
+
+  /** Cost of this project's sessions today (local calendar day), in the last 7×24 h, and overall. */
+  windows(projectDir: string, now: Date): Windows {
+    const records = this.forProject(projectDir).filter((r) => totalTokens(r.totals) > 0);
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekStart = now.getTime() - 7 * 24 * 3600 * 1000;
+    const since = (t: number) => records.filter((r) => r.startedAt !== null && Date.parse(r.startedAt) >= t).map(costOf);
+    return { today: sumCosts(since(dayStart)), week: sumCosts(since(weekStart)), all: sumCosts(records.map(costOf)) };
+  }
+
+  /** Primary sessions with at least one turn, newest first. */
+  recentSessions(projectDir: string, n = 10): SessionRecord[] {
+    return this.forProject(projectDir)
+      .filter(isPrimary)
+      .sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))
+      .slice(0, n);
+  }
+
+  /** The newest primary session file for an agent, for "resume last". */
+  lastSessionFile(projectDir: string, agent: AgentId): string | null {
+    return this.recentSessions(projectDir, Infinity).find((r) => r.agent === agent)?.file ?? null;
   }
 
   /** Models that logged tokens for this project but have no usable price. */
   unpricedModels(projectDir: string): string[] {
     const seen = new Set<string>();
-    for (const r of this.forProject(projectDir)) {
-      if (r.model && totalTokens(r.totals) > 0 && costUsd(this.pricing, r.model, r.totals) === null) seen.add(r.model);
-    }
+    for (const r of this.forProject(projectDir)) for (const m of r.unpricedModels ?? []) seen.add(m);
     return [...seen].sort();
   }
 

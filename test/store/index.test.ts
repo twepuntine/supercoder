@@ -215,3 +215,102 @@ describe('SessionIndex', () => {
     expect(idx.forProject(project + '/').map((r) => r.agent)).toEqual(['claude']);
   });
 });
+
+describe('SessionIndex v2', () => {
+  const DAY = 24 * 3600 * 1000;
+  const rec = (file: string, agent: 'claude' | 'codex', model: string, startedAt: string, output: number, extra: Record<string, unknown> = {}) =>
+    ({ file, agent, model, startedAt, output, ...extra });
+
+  it('one row per (agent, model), with partial cost and turn-weighted averages', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    // a second Claude session on a different, unpriced model with a slow single turn
+    writeFileSync(join(slugDir, 's2.jsonl'), [
+      JSON.stringify({ type: 'user', uuid: 'u1', promptId: 'q1', timestamp: '2026-11-09T10:00:00.000Z', cwd: projectKey(project), message: { role: 'user', content: 'slow one' } }),
+      JSON.stringify({ type: 'assistant', requestId: 'rq1', timestamp: '2026-11-09T10:01:00.000Z', cwd: projectKey(project), message: { model: 'claude-mystery-1', usage: { input_tokens: 10, output_tokens: 600 } } }),
+    ].join('\n') + '\n');
+    const { idx } = make();
+    await idx.refresh(project);
+    const rows = idx.totalsByAgent(project);
+    const claudeRows = rows.filter((r) => r.agent === 'claude');
+    expect(claudeRows.map((r) => r.model)).toEqual(['claude-fable-5-1', 'claude-mystery-1']);
+    expect(claudeRows[0].sessions).toBe(1);
+    expect(claudeRows[0].costPartial).toBe(false);
+    expect(claudeRows[0].estCostUsd).toBeGreaterThan(0);
+    expect(claudeRows[1].estCostUsd).toBeNull(); // nothing priced on that row
+    expect(claudeRows[1].avgTurnMs).toBe(60_000);
+    expect(claudeRows[1].avgTokPerSec).toBe(10); // 600 tokens / 60 s
+    // the s1 fixture: 2 turns, both timed → avgTurnMs = Σ ms ÷ 2, not a mean of session means
+    const s1 = idx.forProject(project).find((r) => r.file.endsWith('s1.jsonl'))!;
+    expect(claudeRows[0].avgTurnMs).toBe(s1.sumTurnMs / s1.turnsWithTime);
+    expect(s1.firstPrompt).toBe('x');
+    expect(s1.sessionId).toBe('s1');
+    expect(s1.estCostUsd).toBeGreaterThan(0);
+  });
+
+  it('a session mixing a priced and an unpriced model is partial, and the row shows it', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    writeFileSync(join(slugDir, 's3.jsonl'), [
+      JSON.stringify({ type: 'user', uuid: 'u1', promptId: 'q1', timestamp: '2026-11-09T10:00:00.000Z', cwd: projectKey(project), message: { role: 'user', content: 'a' } }),
+      JSON.stringify({ type: 'assistant', requestId: 'r1', timestamp: '2026-11-09T10:00:05.000Z', cwd: projectKey(project), message: { model: 'claude-opus-5-5', usage: { input_tokens: 1000000, output_tokens: 0 } } }),
+      JSON.stringify({ type: 'user', uuid: 'u2', promptId: 'q2', timestamp: '2026-11-09T10:01:00.000Z', cwd: projectKey(project), message: { role: 'user', content: 'b' } }),
+      JSON.stringify({ type: 'assistant', requestId: 'r2', timestamp: '2026-11-09T10:01:05.000Z', cwd: projectKey(project), message: { model: 'claude-mystery-1', usage: { input_tokens: 5, output_tokens: 5 } } }),
+    ].join('\n') + '\n');
+    const { idx } = make();
+    await idx.refresh(project);
+    const s3 = idx.forProject(project).find((r) => r.file.endsWith('s3.jsonl'))!;
+    expect(s3.costPartial).toBe(true);
+    expect(s3.estCostUsd).toBeCloseTo(4, 6);
+    expect(s3.model).toBe('claude-mystery-1'); // last model, as before
+    const row = idx.totalsByAgent(project).find((r) => r.agent === 'claude' && r.model === 'claude-mystery-1')!;
+    expect(row.costPartial).toBe(true);
+    expect(idx.unpricedModels(project)).toContain('claude-mystery-1');
+  });
+
+  it('windows: today / 7 days / all, by startedAt', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    const now = new Date('2026-11-09T12:00:00.000Z');
+    const mk = (name: string, when: Date) => writeFileSync(join(slugDir, name), [
+      JSON.stringify({ type: 'user', uuid: 'u', promptId: 'q', timestamp: when.toISOString(), cwd: projectKey(project), message: { role: 'user', content: 'x' } }),
+      JSON.stringify({ type: 'assistant', requestId: 'r', timestamp: new Date(when.getTime() + 1000).toISOString(), cwd: projectKey(project), message: { model: 'claude-opus-5-5', usage: { input_tokens: 1000000, output_tokens: 0 } } }),
+    ].join('\n') + '\n');
+    mk('today.jsonl', new Date(now.getTime() - 3600 * 1000));
+    mk('threedays.jsonl', new Date(now.getTime() - 3 * DAY));
+    mk('month.jsonl', new Date(now.getTime() - 30 * DAY));
+    rmSync(join(slugDir, 's1.jsonl'));
+    rmSync(codexRoot, { recursive: true, force: true });
+    const { idx } = make();
+    await idx.refresh(project);
+    const w = idx.windows(project, now);
+    expect(w.today.usd).toBeCloseTo(4, 6);
+    expect(w.week.usd).toBeCloseTo(8, 6);
+    expect(w.all.usd).toBeCloseTo(12, 6);
+    expect(w.all.partial).toBe(false);
+  });
+
+  it('recentSessions lists primary, non-empty files newest first; lastSessionFile picks the newest per agent', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    mkdirSync(join(slugDir, 's1', 'subagents'), { recursive: true });
+    writeFileSync(join(slugDir, 's1', 'subagents', 'agent-x.jsonl'), claudeWithCwd(projectKey(project)));
+    writeFileSync(join(slugDir, 'empty.jsonl'), JSON.stringify({ type: 'ai-title', title: 'x' }) + '\n');
+    writeFileSync(join(slugDir, 'newer.jsonl'), [
+      JSON.stringify({ type: 'user', uuid: 'u', promptId: 'q', timestamp: '2026-12-01T00:00:00.000Z', cwd: projectKey(project), message: { role: 'user', content: 'newest prompt' } }),
+      JSON.stringify({ type: 'assistant', requestId: 'r', timestamp: '2026-12-01T00:00:01.000Z', cwd: projectKey(project), message: { model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 } } }),
+    ].join('\n') + '\n');
+    const { idx } = make();
+    await idx.refresh(project);
+    const recent = idx.recentSessions(project, 10);
+    expect(recent.map((r) => r.file.split('/').pop())).toEqual(['newer.jsonl', 's1.jsonl', 'rollout-a.jsonl']);
+    expect(recent[0].firstPrompt).toBe('newest prompt');
+    expect(idx.recentSessions(project, 1).length).toBe(1);
+    expect(idx.lastSessionFile(project, 'claude')!.endsWith('newer.jsonl')).toBe(true);
+    expect(idx.lastSessionFile(project, 'codex')!.endsWith('rollout-a.jsonl')).toBe(true);
+  });
+
+  it('a v2 cache is discarded on load', async () => {
+    mkdirSync(join(root, 'cfg'), { recursive: true });
+    writeFileSync(cachePath, JSON.stringify({ version: 2, files: { '/nope.jsonl': { size: 1, mtimeMs: 1, project: projectKey(project), record: { agent: 'claude', projectDir: projectKey(project), file: '/nope.jsonl', turnCount: 1 } } }, viaHub: [] }));
+    const { idx } = make();
+    await idx.load();
+    expect(idx.forProject(project)).toEqual([]);
+  });
+});
