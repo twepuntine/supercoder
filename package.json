@@ -1,6 +1,6 @@
 {
   "name": "supercoder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Terminal hub for Codex CLI and Claude Code with a live token/cost/latency meter",
   "directories": {
     "doc": "docs"

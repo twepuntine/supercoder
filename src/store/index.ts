@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import type { AgentAdapter, AgentId } from '../agents/types.js';
@@ -67,8 +68,14 @@ interface CacheEntry {
 
 interface CacheFile {
   version: 3;
+  /** Hash of the pricing table the cached costs were computed with. */
+  pricingHash: string;
   files: Record<string, CacheEntry>;
   viaHub: string[];
+}
+
+function hashOf(s: string): string {
+  return createHash('sha1').update(s).digest('hex').slice(0, 16);
 }
 
 const CACHE_VERSION = 3;
@@ -139,6 +146,7 @@ export class SessionIndex {
   private readonly cachePath: string;
   private readonly adapters: AgentAdapter[];
   private readonly pricing: PricingTable;
+  private readonly pricingHash: string;
   private files = new Map<string, CacheEntry>();
   private viaHub = new Set<string>();
   /** Called once per file parsed during refresh (progress reporting). */
@@ -148,13 +156,14 @@ export class SessionIndex {
     this.cachePath = opts.cachePath;
     this.adapters = opts.adapters;
     this.pricing = opts.pricing;
+    this.pricingHash = hashOf(JSON.stringify(opts.pricing));
   }
 
   async load(): Promise<void> {
     try {
       const raw = JSON.parse(readFileSync(this.cachePath, 'utf8')) as Partial<CacheFile>;
       // Older cache layouts are dropped rather than migrated; the index is only a cache.
-      if (raw.version !== CACHE_VERSION || typeof raw.files !== 'object' || raw.files === null) return;
+      if (raw.version !== CACHE_VERSION || raw.pricingHash !== this.pricingHash || typeof raw.files !== 'object' || raw.files === null) return;
       this.files = new Map(Object.entries(raw.files));
       this.viaHub = new Set(Array.isArray(raw.viaHub) ? raw.viaHub : []);
       for (const e of this.files.values()) if (e.record) e.record.viaHub = this.viaHub.has(e.record.file);
@@ -164,7 +173,7 @@ export class SessionIndex {
   }
 
   async save(): Promise<void> {
-    const data: CacheFile = { version: CACHE_VERSION, files: Object.fromEntries(this.files), viaHub: [...this.viaHub] };
+    const data: CacheFile = { version: CACHE_VERSION, pricingHash: this.pricingHash, files: Object.fromEntries(this.files), viaHub: [...this.viaHub] };
     try {
       mkdirSync(dirname(this.cachePath), { recursive: true });
       writeFileSync(this.cachePath, JSON.stringify(data));

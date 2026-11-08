@@ -1,109 +1,280 @@
 #!/usr/bin/env node
 import { select } from '@inquirer/prompts';
 import chalk from 'chalk';
+import { createRequire } from 'node:module';
 import { basename } from 'node:path';
 import { claudeAdapter } from './agents/claude.js';
 import { codexAdapter } from './agents/codex.js';
 import { defaultExec } from './agents/exec.js';
-import type { AgentAdapter } from './agents/types.js';
-import { paths } from './config.js';
-import { pickAgent, type AgentState } from './hub/agentPicker.js';
-import { pickProject } from './hub/projectPicker.js';
-import { renderComparison, renderSessionBlock } from './hub/summary.js';
+import type { AgentAdapter, AgentId } from './agents/types.js';
+import { helpText, parseCli } from './cliArgs.js';
+import { loadConfig, paths, type Config } from './config.js';
+import { addPriceFlow } from './hub/addPrice.js';
+import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
+import { AgentDetector } from './hub/detect.js';
+import { nextMenuChoices, pruneRecent } from './hub/menus.js';
+import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
+import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
-import { loadPricing } from './metrics/pricing.js';
+import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
 import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
+import { toCsv } from './store/export.js';
 import { SessionIndex } from './store/index.js';
+import { projectKey } from './store/projectKey.js';
 import { loadRecent, pushRecent } from './store/projects.js';
 
+const VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
 const adapters: AgentAdapter[] = [claudeAdapter, codexAdapter];
 const out = (s = '') => process.stdout.write(s + '\n');
+const cols = () => process.stdout.columns || 80;
 
-async function agentStates(): Promise<AgentState[]> {
-  return Promise.all(
-    adapters.map(async (a) => {
-      const detect = await a.detect(defaultExec);
-      const login = detect.installed ? await a.loginStatus(defaultExec) : ('unknown' as const);
-      return { id: a.id, displayName: a.displayName, detect, login };
-    }),
-  );
-}
+class Hub {
+  pricing: PricingTable;
+  asOf: string | null;
+  index: SessionIndex;
+  readonly detector: AgentDetector;
 
-async function main(): Promise<void> {
-  const pricing = loadPricing(paths().pricing);
-  const index = new SessionIndex({ cachePath: paths().index, adapters, pricing });
-  await index.load();
+  constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
+    const info = loadPricingInfo(paths().pricing);
+    this.pricing = info.table;
+    this.asOf = info.asOf;
+    this.index = new SessionIndex({ cachePath: paths().index, adapters, pricing: this.pricing });
+    this.detector = new AgentDetector(adapters, defaultExec, config.detectTimeoutMs);
+  }
 
-  out();
-  out(chalk.bold(' supercoder') + chalk.dim('  — one terminal for Codex CLI and Claude Code, with the meter running'));
-  out();
+  ropts(): RenderOpts {
+    return { ascii: this.ascii, cols: cols(), pricing: this.pricing, asOf: this.asOf, now: new Date() };
+  }
 
-  project: for (;;) {
-    const picked = await pickProject(loadRecent(paths().projects));
-    if ('quit' in picked) return;
-    const dir = picked.dir;
-    pushRecent(paths().projects, dir);
+  /** Re-read prices (after "Add a price") and rebuild the index against them. */
+  async reloadPricing(): Promise<void> {
+    const info = loadPricingInfo(paths().pricing);
+    this.pricing = info.table;
+    this.asOf = info.asOf;
+    this.index = new SessionIndex({ cachePath: paths().index, adapters, pricing: this.pricing });
+    await this.index.load();
+  }
+
+  async refresh(dir: string): Promise<void> {
+    let shown = false;
+    this.index.onProgress = (done, total) => {
+      process.stdout.write(`\r\x1b[2K${chalk.dim(` indexing history… ${done}/${total} files`)}`);
+      shown = true;
+    };
+    await this.index.refresh(dir);
+    this.index.onProgress = null;
+    if (shown) process.stdout.write('\r\x1b[2K');
+    await this.index.save();
+  }
+
+  async states(force = false): Promise<AgentState[]> {
+    const pending = this.detector.pending || force;
+    if (pending) process.stdout.write(chalk.dim(' checking agents…'));
+    const states = await this.detector.states(force);
+    if (pending) process.stdout.write('\r\x1b[2K');
+    return states;
+  }
+
+  historyBlock(dir: string): string {
     const label = basename(dir);
+    const o = this.ropts();
+    const lines = [
+      chalk.bold(` ${label}`) + chalk.dim(' — every session logged here ·') + renderWindows(this.index.windows(dir, o.now), o),
+      renderComparison(this.index.totalsByAgent(dir), this.index.unpricedModels(dir), o),
+    ];
+    return lines.join('\n');
+  }
 
-    // History indexing runs while the agent menu is up; the first scan can take a few seconds.
-    let refreshing: Promise<void> = index.refresh(dir).then(() => index.save()).catch(() => undefined);
-
-    for (;;) {
-      const choice = await pickAgent(await agentStates(), label);
-      if ('quit' in choice) return;
-      if ('changeProject' in choice) continue project;
-      if ('history' in choice || 'price' in choice) continue; // wired in the next task
-
-      if ('login' in choice) {
-        const adapter = adapters.find((a) => a.id === choice.login)!;
-        const cmd = adapter.loginCommand();
-        out(chalk.dim(`\n running: ${cmd.cmd} ${cmd.args.join(' ')}\n`));
-        await runInPty({ cmd: cmd.cmd, args: cmd.args, cwd: dir, meter: false }).exited;
-        continue;
-      }
-
-      const agent = adapters.find((a) => a.id === choice.agent)!;
-      for (;;) {
-        const result = await runAgentSession(agent, dir, pricing);
-
-        await refreshing;
-        index.markViaHub(result.files);
-        await index.refresh(dir);
-        await index.save();
-
-        out();
-        const ropts = { ascii: false, cols: process.stdout.columns || 80, pricing, asOf: null, now: new Date() };
-        out(renderSessionBlock(agent.id, result.metrics, result.elapsedMs, sessionCost(pricing, result.metrics), null, ropts));
-        out();
-        out(chalk.bold(` ${label}`) + chalk.dim('  — every session logged for this folder'));
-        out(renderComparison(index.totalsByAgent(dir), index.unpricedModels(dir), ropts));
-        out();
-
-        const next = await select({
-          message: 'Next',
-          choices: [
-            { name: `Run ${agent.displayName} again`, value: 'again' },
-            { name: 'Switch agent', value: 'switch' },
-            { name: 'Change project', value: 'project' },
-            { name: 'Quit', value: 'quit' },
-          ],
-        });
-        if (next === 'quit') return;
-        if (next === 'project') continue project;
-        if (next === 'switch') {
-          refreshing = Promise.resolve();
-          break;
-        }
-        // 'again': loop with the same agent
-      }
-    }
+  sessionsBlock(dir: string): string {
+    return renderSessions(this.index.recentSessions(dir, 10), this.ropts());
   }
 }
 
-// Ctrl-C belongs to the agent (forwarded as a keystroke) or to a prompt (ExitPromptError);
-// a stray one arriving between the two must not take the hub down with the summary unprinted.
-process.on('SIGINT', () => undefined);
+async function nonInteractive(hub: Hub, dir: string, mode: { history: boolean; json: boolean; export: 'csv' | 'json' | null }): Promise<void> {
+  await hub.index.load();
+  await hub.index.refresh(dir);
+  await hub.index.save();
+  if (mode.export === 'csv') {
+    process.stdout.write(toCsv(hub.index.forProject(dir)));
+    return;
+  }
+  if (mode.export === 'json' || mode.json) {
+    process.stdout.write(JSON.stringify(hub.index.forProject(dir), null, 2) + '\n');
+    return;
+  }
+  out(hub.historyBlock(dir));
+  out();
+  out(hub.sessionsBlock(dir));
+}
+
+type Flow = 'project' | 'agent' | 'quit';
+
+async function main(): Promise<void> {
+  const parsed = parseCli(process.argv.slice(2), isDir);
+  if (!parsed.ok) {
+    process.stderr.write(`${chalk.red('supercoder:')} ${parsed.error}\n\n${helpText(VERSION)}`);
+    process.exit(2);
+  }
+  const args = parsed.args;
+  if (args.help) return void process.stdout.write(helpText(VERSION));
+  if (args.version) return void out(VERSION);
+
+  const { config, warning } = loadConfig();
+  if (warning) process.stderr.write(chalk.yellow(`supercoder: ${warning}\n`));
+  const hub = new Hub(config, args.ascii || config.ascii, args.agentArgs);
+
+  if (args.history || args.export) {
+    await nonInteractive(hub, projectKey(args.dir ?? process.cwd()), { history: args.history, json: args.json, export: args.export });
+    return;
+  }
+
+  await hub.index.load();
+  void hub.detector.states(); // start detection now; the menu shows a spinner only if it is still pending
+
+  out();
+  out(chalk.bold(' supercoder') + chalk.dim(`  ${VERSION} — one terminal for Codex CLI and Claude Code, with the meter running`));
+  out();
+
+  let dir: string | null = args.dir ? projectKey(args.dir) : null;
+  let agentArg: AgentId | null = args.agent;
+
+  for (;;) {
+    if (!dir) {
+      const recent = pruneRecent(paths().projects, loadRecent(paths().projects), isDir);
+      const picked = await pickProject({
+        recent,
+        cwd: projectKey(process.cwd()),
+        cwdIsProject: looksLikeProject(process.cwd(), recent),
+        defaultParent: config.defaultParent,
+        ascii: hub.ascii,
+      });
+      if ('quit' in picked) return;
+      dir = picked.dir;
+    }
+    pushRecent(paths().projects, dir);
+    const flow = await projectFlow(hub, dir, agentArg);
+    agentArg = null;
+    if (flow === 'quit') return;
+    dir = null; // 'project': back to the project menu
+  }
+}
+
+/** Everything that happens inside one project; returns when the user changes project or quits. */
+async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Promise<Flow> {
+  const label = basename(dir);
+  await hub.refresh(dir);
+  let firstVisit = true;
+
+  for (;;) {
+    const hasHistory = hub.index.recentSessions(dir, 1).length > 0;
+    if (hasHistory && firstVisit && !agentArg) {
+      out(hub.historyBlock(dir));
+      out();
+    }
+    firstVisit = false;
+    const states = await hub.states();
+
+    let agentId: AgentId | null = null;
+    if (agentArg) {
+      const st = states.find((s) => s.id === agentArg)!;
+      if (!st.detect.installed) {
+        out(chalk.red(` ${st.displayName} is not installed`) + chalk.dim(`  (${hub.detector ? '' : ''}install: ${agentArg === 'claude' ? 'npm i -g @anthropic-ai/claude-code' : 'npm i -g @openai/codex'})`));
+        agentArg = null;
+        continue;
+      }
+      if (st.login === 'logged-out') {
+        await loginFlow(hub, dir, agentArg);
+      }
+      agentId = agentArg;
+      agentArg = null;
+    } else {
+      const choice = await pickAgent(states, label, { unpriced: hub.index.unpricedModels(dir), hasHistory, ascii: hub.ascii });
+      if ('quit' in choice) return 'quit';
+      if ('changeProject' in choice) return 'project';
+      if ('history' in choice) {
+        out();
+        out(hub.sessionsBlock(dir));
+        out();
+        continue;
+      }
+      if ('price' in choice) {
+        await addPriceFlow(choice.price, paths().pricing);
+        await hub.reloadPricing();
+        await hub.refresh(dir);
+        out();
+        out(hub.historyBlock(dir));
+        out();
+        continue;
+      }
+      if ('login' in choice) {
+        await loginFlow(hub, dir, choice.login);
+        agentId = choice.login; // launch straight after a login
+      } else {
+        agentId = choice.agent;
+      }
+    }
+
+    const result = await sessionLoop(hub, dir, agentId);
+    if (result !== 'agent') return result;
+  }
+}
+
+async function loginFlow(hub: Hub, dir: string, id: AgentId): Promise<void> {
+  const adapter = adapters.find((a) => a.id === id)!;
+  const cmd = adapter.loginCommand();
+  out(chalk.dim(`\n running: ${cmd.cmd} ${cmd.args.join(' ')}\n`));
+  await runInPty({ cmd: cmd.cmd, args: cmd.args, cwd: dir, meter: false }).exited;
+  await hub.states(true);
+}
+
+/** Run an agent, show the summary, and handle the Next menu until the user leaves this agent. */
+async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId): Promise<Flow | 'agent'> {
+  let agentId = startAgent;
+  let resumeArgs: string[] | null = null;
+  for (;;) {
+    const adapter = adapters.find((a) => a.id === agentId)!;
+    const result = await runAgentSession(adapter, dir, hub.pricing, hub.config, [...(resumeArgs ?? []), ...hub.agentArgs]);
+    hub.index.markViaHub(result.files);
+    await hub.refresh(dir);
+
+    const o = hub.ropts();
+    out();
+    out(renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), result.sessionId, o));
+    out();
+    out(hub.historyBlock(dir));
+    out();
+
+    const states = await hub.states();
+    const me = states.find((s) => s.id === agentId)!;
+    const other = states.find((s) => s.id !== agentId) ?? null;
+    for (;;) {
+      const next = await select({
+        message: 'Next',
+        choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: result.resumeArgs !== null, hasHistory: true })),
+        pageSize: 10,
+      });
+      if (next === 'quit') return 'quit';
+      if (next === 'project') return 'project';
+      if (next === 'switch') return 'agent';
+      if (next === 'history') {
+        out();
+        out(hub.sessionsBlock(dir));
+        out();
+        continue;
+      }
+      if (next === 'resume') {
+        resumeArgs = result.resumeArgs;
+      } else if (next.startsWith('other:')) {
+        agentId = next.slice('other:'.length) as AgentId;
+        resumeArgs = null;
+      } else {
+        resumeArgs = null; // again
+      }
+      break;
+    }
+  }
+}
 
 main()
   .then(() => process.exit(0))

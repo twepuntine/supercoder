@@ -2,63 +2,88 @@
 
 One terminal for **Codex CLI** and **Claude Code**, with the meter running.
 
-`supercoder` asks which project you're working on (new or existing), shows which agents are installed and logged in, and launches the one you pick inside that project. Folder prompts complete as you type: `~` works, matching directories are listed, **Tab** completes the highlighted one (a trailing `/` descends into it), Enter accepts. While the agent runs, the last row of your terminal shows a live meter fed from the agent's own session logs:
+`supercoder` launches the agent you pick inside the project you pick, keeps a one-row live meter on the last line of your terminal while it runs, and shows what every session in that folder cost when it exits. Numbers come from the agents' own session logs, never from the screen.
 
 ```
- codex · gpt-6-astra │ myapp │ ⏱ 14:22 │ in 48.2k  out 6.1k  cache 31.0k │ ~$0.47 │ last 3.8s · 41 tok/s
+ claude · Fable 5.1 │ ctx 115.2k 12% │ in 34  out 110  cache 115.2k │ ~$0.33 +$0.12 │ turn 6.7s · 17 tok/s │ up 26s
 ```
 
-When the agent exits you're back in the hub with a summary of that session and a per-agent comparison of **every** session ever logged for that folder, whether or not it was started through the hub.
-
 ```
- Session: claude · claude-fable-5-1 · 00:23 · 1 turn · in 34 / out 109 / cache 115.2k · ~$0.38 · avg 6.2s · 18 tok/s
+ Session  claude · Fable 5.1 · 30s · 1 turn (41% thinking)
+          in 34 · out 110 · cache 115.2k · ~$0.33 · avg turn 6.7s · 17 tok/s · id 04c62678
 
- myapp  — every session logged for this folder
-  agent    model              sess   tokens    est.$   avg lat   tok/s
-  claude   claude-fable-5-1      3   212.0k   ~$1.84      4.1s      52
-  codex    gpt-6-astra           2    96.0k        —      3.6s      44
-  — no price for gpt-6-astra; add one to ~/.config/supercoder/pricing.json
+ sc-e2e — every session logged here · today ~$0.71 · 7 days ~$0.71 · all ~$0.71
+  agent    model         sess      in   out    cache      est.$   avg turn   tok/s
+  claude   Fable 5.1        2      68   219   230.4k     ~$0.71       6.4s      17
+  codex    GPT-6 Astra      3   72.2k   120    34.8k   no price       4.3s       9
+  — no price for gpt-6-astra · "Add a price" in the menu writes ~/.config/supercoder/pricing.json
+  est.$ = API-equivalent at list price (as of 2026-11-07); on a subscription it is a comparison figure, not a bill
 ```
 
 ## Install
 
-Requires Node 24+, macOS (Linux should work), and at least one of `codex` and `claude` on your `PATH`.
+Node 24+, macOS (Linux should work), and `codex` and/or `claude` on your `PATH`.
 
 ```bash
-npm install
-npm run build
-npm link        # puts `supercoder` on your PATH
-supercoder
+npm install && npm run build && npm link     # puts `supercoder` on your PATH
 ```
 
-For development: `npm run dev`, `npm test`, `npm run typecheck`.
+## Use
 
-## How the numbers are produced
+```
+supercoder                       project menu; "This folder" is first when you are inside a project
+supercoder .                     agent menu for the current folder (any path works, ~ expands)
+supercoder codex                 launch Codex here;  supercoder ~/Projects/app claude
+supercoder -- --model opus       everything after -- goes to the agent
+supercoder --history [dir]       print the folder's history and exit   (--json for the raw records)
+supercoder --export csv [dir]    session records to stdout (csv or json)
+supercoder --help | --version
+```
+
+Inside the hub: folder prompts complete as you type (`~` works, **Tab** completes, a trailing `/` descends). The agent menu offers **Show history** (last 10 sessions with dates and first prompts) and **Add a price** for any model the table cannot price. After a session the **Next** menu offers **Resume this session**, **Run … again**, **Run this project in the other agent now**, Switch agent, Show history, Change project.
+
+## What the numbers mean
 
 - **Turn** = one of your prompts through to the final answer, tool calls included, for both agents.
-- **Tokens** come from the agents' logs: `~/.codex/sessions/**/*.jsonl` and `~/.claude/projects/<project>/**/*.jsonl`. Nothing is scraped from the screen and nothing is written into those directories.
-- **in** is *uncached* input for both agents; cache reads and writes are shown separately.
-- **Latency** is wall time per turn; **tok/s** is output tokens over that time. The bar shows the last turn, summaries show averages.
-- **Cost** is an *estimated API-equivalent* at list prices (`~$`). Both agents are usually billed through a subscription, so treat it as a comparison figure, not an invoice.
+- **turn 6.7s / avg turn** = wall time of a turn. It includes tool runs and any permission prompt you had to answer, so it is a measure of *waiting*, not model speed. **tok/s** = output tokens over that time.
+- **in** = uncached input tokens; **cache** = cache reads + writes; **ctx 115.2k 12%** = tokens the last turn sent, and how much of the model's context window that is.
+- **~$** = *estimated API-equivalent* cost at list price, summed per turn at that turn's model. `~$1.84+` means part of the work had no price. `no price` means none of it did. Both agents are usually billed through a subscription, so treat it as a comparison figure.
+- **+$0.12** flashes for five seconds after each turn: what that turn cost.
+- **(41% thinking)** = share of output tokens that were reasoning.
+- A **bell** rings once when the cost crosses your budget, and once when a turn longer than `longTurnSeconds` finishes.
 
-## Adding or changing a price
-
-Prices live in `pricing.json` (USD per 1M tokens) and are matched by the longest key that is a prefix of the model id. To override or add one, create `~/.config/supercoder/pricing.json`:
+## Config `~/.config/supercoder/config.json`
 
 ```json
 {
-  "gpt-6-astra": { "input": 1.25, "output": 10, "cacheRead": null, "cacheWrite": null }
+  "defaultParent": "~/Projects",
+  "extraArgs": { "claude": [], "codex": [] },
+  "budgetUsd": null,
+  "bell": true,
+  "longTurnSeconds": 30,
+  "barStyle": "inverse",
+  "ascii": false,
+  "detectTimeoutMs": 5000
 }
 ```
+Every key is optional. `extraArgs` are added to every launch of that agent; `barStyle` is `inverse` or `dim`; `ascii` swaps the box-drawing glyphs.
 
-`null` cache prices fall back to 0.1× (read) and 1.25× (write) the input price. A model with no `input`/`output` price shows `—` and a footnote.
+## Prices `~/.config/supercoder/pricing.json`
+
+Bundled prices live in `pricing.json` (USD per 1M tokens, matched by the longest key that prefixes the model id, with a display `name` and `contextWindow`). Override or add a model:
+
+```json
+{ "gpt-6-astra": { "input": 1.25, "output": 10, "cacheRead": null, "cacheWrite": null } }
+```
+
+`cacheRead: null` falls back to 10% of input. `cacheWrite: null` falls back to 1.25× input for `claude-*` models and 0 for everything else (OpenAI does not bill cache writes). The "Add a price" menu action writes this file for you.
 
 ## Where state lives
 
-`~/.config/supercoder/` holds `projects.json` (recent projects), `index.json` (a cache of parsed sessions keyed by file size and mtime) and your optional `pricing.json`. Delete the folder to start fresh.
+`~/.config/supercoder/`: `projects.json` (recent projects), `index.json` (cache of parsed sessions, rebuilt automatically when prices change), `config.json`, `pricing.json`. Delete the folder to start fresh. The agents' own logs under `~/.claude` and `~/.codex` are only ever read.
 
 ## Notes
 
-- The meter row is hidden when the terminal is narrower than 60 columns.
+- The bar needs 60 columns for the full form, 40 for the short form (`claude 34/110 ~$0.33`), and hides below that.
 - Codex clears the screen on resize; the bar reappears within 50 ms.
-- If `node-pty` fails with `posix_spawnp failed`, its prebuilt helper lost its execute bit during install; supercoder fixes that automatically on first launch.
+- If `node-pty` fails with `posix_spawnp failed`, its prebuilt helper lost its execute bit during install; supercoder fixes that on first launch.

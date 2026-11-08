@@ -314,3 +314,17 @@ describe('SessionIndex v2', () => {
     expect(idx.forProject(project)).toEqual([]);
   });
 });
+
+describe('SessionIndex cache vs pricing', () => {
+  it('a cache built with a different pricing table is discarded on load', async () => {
+    const { idx } = make();
+    await idx.refresh(project);
+    await idx.save();
+    const changed = new SessionIndex({ cachePath, adapters: [claudeAdapter, codexAdapter], pricing: { ...loadPricing(), 'gpt-6-astra': { input: 1, output: 1, cacheRead: null, cacheWrite: null, contextWindow: null } } });
+    await changed.load();
+    expect(changed.forProject(project)).toEqual([]);
+    const same = make().idx;
+    await same.load();
+    expect(same.forProject(project).length).toBeGreaterThan(0);
+  });
+});
