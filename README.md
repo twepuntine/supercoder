@@ -22,11 +22,25 @@ One terminal for **Codex CLI** and **Claude Code**, with the meter running.
 
 ## Install
 
-Node 24+, macOS (Linux should work), and `codex` and/or `claude` on your `PATH`.
+Requirements: Node 24+, macOS or Linux, and `codex` and/or `claude` on your `PATH` (both agents are themselves Node tools, so Node is already there).
+
+From npm (once published):
+
+```bash
+npm install -g supercoder        # or:  npx supercoder
+```
+
+From a clone:
 
 ```bash
 npm install && npm run build && npm link     # puts `supercoder` on your PATH
 ```
+
+`npm pack` produces the publishable tarball (`dist/`, `pricing.json`, `README.md`; ~56 kB). `prepublishOnly` runs typecheck, tests and the build. The only native dependency is `node-pty`, which ships prebuilt binaries for macOS (arm64, x64) and Windows; Linux builds it on install (needs `python3` and a C++ toolchain).
+
+### Windows
+
+Not supported yet. The pieces that would need work: the launcher uses POSIX `which` and a POSIX pseudo-terminal model (node-pty's ConPTY backend behaves differently on resize and alt-screen), the output filter assumes xterm sequences (fine in Windows Terminal, not in the legacy console), and the agents' log locations and session formats on Windows have not been checked. Running inside WSL works like Linux.
 
 ## Use
 

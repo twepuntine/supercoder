@@ -118,6 +118,10 @@ Last 10 sessions (from "Show history" or `--history`):
   today 19:30     codex   gpt-6-astra      1    44.2k   no price Run the shell command echo e2e-ok and then…
 ```
 
+## Full page (added 2026-11-08, user request)
+
+The hub owns the whole terminal, like the agents do. On interactive start it switches to the alternate screen; every hub screen (project menu, agent menu with the history block, "Show history", add-a-price, session summary with the Next menu) is drawn as a fresh page with a two-line header — ` supercoder <version>` on the left, the project path on the right, a full-width rule — and the content below. The agent runs inside that page with the meter on the last row; when it exits the hub redraws the summary page over it, so the agent's final screen no longer lingers. On quit (or a prompt Ctrl-C, or an error) the hub leaves the alternate screen, restoring the shell exactly as it was, and prints a final history block (or session block + history) to the normal screen so the numbers remain in the scrollback. `--history`, `--export`, `--help` and `--version` never enter the alternate screen.
+
 ## Behaviour changes
 
 - **Agent detection** runs once per hub run (and again after a login), with `checking agents…` while it waits; `detectTimeoutMs` bounds each command.

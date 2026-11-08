@@ -137,8 +137,9 @@ function costOf(r: SessionRecord): CostResult {
   return { usd: r.estCostUsd, partial: r.costPartial };
 }
 
+/** A session is a primary transcript that produced at least one turn with tokens. */
 function isPrimary(r: SessionRecord): boolean {
-  return !r.isSubagent && r.turnCount > 0;
+  return !r.isSubagent && r.turnCount > 0 && totalTokens(r.totals) > 0;
 }
 
 /** Index over the agents' own log trees, cached by file size + mtime. Read-only toward the logs. */

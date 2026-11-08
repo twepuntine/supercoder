@@ -14,6 +14,7 @@ import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker
 import { AgentDetector } from './hub/detect.js';
 import { nextMenuChoices, pruneRecent } from './hub/menus.js';
 import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
+import { composePage, ENTER_ALT, LEAVE_ALT } from './hub/screen.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
 import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
@@ -27,7 +28,8 @@ import { loadRecent, pushRecent } from './store/projects.js';
 
 const VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
 const adapters: AgentAdapter[] = [claudeAdapter, codexAdapter];
-const out = (s = '') => process.stdout.write(s + '\n');
+const write = (s: string) => process.stdout.write(s);
+const out = (s = '') => write(s + '\n');
 const cols = () => process.stdout.columns || 80;
 
 class Hub {
@@ -35,6 +37,9 @@ class Hub {
   asOf: string | null;
   index: SessionIndex;
   readonly detector: AgentDetector;
+  private fullScreen = false;
+  /** Printed to the normal screen on exit, so the numbers survive in the scrollback. */
+  farewell: string | null = null;
 
   constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
     const info = loadPricingInfo(paths().pricing);
@@ -45,17 +50,21 @@ class Hub {
     this.detector = new AgentDetector(adapters, defaultExec, config.detectTimeoutMs);
   }
 
-  /** Agents whose newest session in this folder can be reopened, with the arguments to do it. */
-  resumable(dir: string): Map<AgentId, string[]> {
-    const out = new Map<AgentId, string[]>();
-    for (const a of adapters) {
-      const file = this.index.lastSessionFile(dir, a.id);
-      if (!file) continue;
-      const first = readFirstLine(file);
-      const args = first === null ? null : a.resumeArgs(file, first);
-      if (args) out.set(a.id, args);
-    }
-    return out;
+  enterFullScreen(): void {
+    if (this.fullScreen) return;
+    write(ENTER_ALT);
+    this.fullScreen = true;
+  }
+
+  leaveFullScreen(): void {
+    if (!this.fullScreen) return;
+    write(LEAVE_ALT);
+    this.fullScreen = false;
+  }
+
+  /** Draw a fresh page: header plus the given sections. Prompts render underneath. */
+  page(project: string | null, ...sections: string[]): void {
+    write(composePage({ version: VERSION, project, cols: cols(), ascii: this.ascii }, sections));
   }
 
   ropts(): RenderOpts {
@@ -74,35 +83,46 @@ class Hub {
   async refresh(dir: string): Promise<void> {
     let shown = false;
     this.index.onProgress = (done, total) => {
-      process.stdout.write(`\r\x1b[2K${chalk.dim(` indexing history… ${done}/${total} files`)}`);
+      write(`\r\x1b[2K${chalk.dim(` indexing history… ${done}/${total} files`)}`);
       shown = true;
     };
     await this.index.refresh(dir);
     this.index.onProgress = null;
-    if (shown) process.stdout.write('\r\x1b[2K');
+    if (shown) write('\r\x1b[2K');
     await this.index.save();
   }
 
   async states(force = false): Promise<AgentState[]> {
     const pending = this.detector.pending || force;
-    if (pending) process.stdout.write(chalk.dim(' checking agents…'));
+    if (pending) write(chalk.dim(' checking agents…'));
     const states = await this.detector.states(force);
-    if (pending) process.stdout.write('\r\x1b[2K');
+    if (pending) write('\r\x1b[2K');
     return states;
   }
 
+  /** Agents whose newest session in this folder can be reopened, with the arguments to do it. */
+  resumable(dir: string): Map<AgentId, string[]> {
+    const map = new Map<AgentId, string[]>();
+    for (const a of adapters) {
+      const file = this.index.lastSessionFile(dir, a.id);
+      if (!file) continue;
+      const first = readFirstLine(file);
+      const args = first === null ? null : a.resumeArgs(file, first);
+      if (args) map.set(a.id, args);
+    }
+    return map;
+  }
+
   historyBlock(dir: string): string {
-    const label = basename(dir);
     const o = this.ropts();
-    const lines = [
-      chalk.bold(` ${label}`) + chalk.dim(' — every session logged here ·') + renderWindows(this.index.windows(dir, o.now), o),
+    return [
+      chalk.bold(` ${basename(dir)}`) + chalk.dim(' — every session logged here ·') + renderWindows(this.index.windows(dir, o.now), o),
       renderComparison(this.index.totalsByAgent(dir), this.index.unpricedModels(dir), o),
-    ];
-    return lines.join('\n');
+    ].join('\n');
   }
 
   sessionsBlock(dir: string): string {
-    return renderSessions(this.index.recentSessions(dir, 10), this.ropts());
+    return chalk.dim(' last 10 sessions') + '\n' + renderSessions(this.index.recentSessions(dir, 10), this.ropts());
   }
 }
 
@@ -110,14 +130,8 @@ async function nonInteractive(hub: Hub, dir: string, mode: { history: boolean; j
   await hub.index.load();
   await hub.index.refresh(dir);
   await hub.index.save();
-  if (mode.export === 'csv') {
-    process.stdout.write(toCsv(hub.index.forProject(dir)));
-    return;
-  }
-  if (mode.export === 'json' || mode.json) {
-    process.stdout.write(JSON.stringify(hub.index.forProject(dir), null, 2) + '\n');
-    return;
-  }
+  if (mode.export === 'csv') return void write(toCsv(hub.index.forProject(dir)));
+  if (mode.export === 'json' || mode.json) return void write(JSON.stringify(hub.index.forProject(dir), null, 2) + '\n');
   out(hub.historyBlock(dir));
   out();
   out(hub.sessionsBlock(dir));
@@ -125,19 +139,20 @@ async function nonInteractive(hub: Hub, dir: string, mode: { history: boolean; j
 
 type Flow = 'project' | 'agent' | 'quit';
 
-async function main(): Promise<void> {
+async function main(hubRef: { hub: Hub | null }): Promise<void> {
   const parsed = parseCli(process.argv.slice(2), isDir);
   if (!parsed.ok) {
     process.stderr.write(`${chalk.red('supercoder:')} ${parsed.error}\n\n${helpText(VERSION)}`);
     process.exit(2);
   }
   const args = parsed.args;
-  if (args.help) return void process.stdout.write(helpText(VERSION));
+  if (args.help) return void write(helpText(VERSION));
   if (args.version) return void out(VERSION);
 
   const { config, warning } = loadConfig();
   if (warning) process.stderr.write(chalk.yellow(`supercoder: ${warning}\n`));
   const hub = new Hub(config, args.ascii || config.ascii, args.agentArgs);
+  hubRef.hub = hub;
 
   if (args.history || args.export) {
     await nonInteractive(hub, projectKey(args.dir ?? process.cwd()), { history: args.history, json: args.json, export: args.export });
@@ -145,11 +160,8 @@ async function main(): Promise<void> {
   }
 
   await hub.index.load();
-  void hub.detector.states(); // start detection now; the menu shows a spinner only if it is still pending
-
-  out();
-  out(chalk.bold(' supercoder') + chalk.dim(`  ${VERSION} — one terminal for Codex CLI and Claude Code, with the meter running`));
-  out();
+  void hub.detector.states(); // start detection now; menus show a spinner only if it is still pending
+  hub.enterFullScreen();
 
   let dir: string | null = args.dir ? projectKey(args.dir) : null;
   let agentArg: AgentId | null = args.agent;
@@ -157,6 +169,7 @@ async function main(): Promise<void> {
   for (;;) {
     if (!dir) {
       const recent = pruneRecent(paths().projects, loadRecent(paths().projects), isDir);
+      hub.page(null, chalk.dim(' one terminal for Codex CLI and Claude Code, with the meter running'));
       const picked = await pickProject({
         recent,
         cwd: projectKey(process.cwd()),
@@ -178,29 +191,27 @@ async function main(): Promise<void> {
 /** Everything that happens inside one project; returns when the user changes project or quits. */
 async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Promise<Flow> {
   const label = basename(dir);
+  hub.page(dir);
   await hub.refresh(dir);
-  let firstVisit = true;
+  let extra: string[] = []; // sections shown once on the next agent-menu page (e.g. the sessions list)
 
   for (;;) {
     const hasHistory = hub.index.recentSessions(dir, 1).length > 0;
-    if (hasHistory && firstVisit && !agentArg) {
-      out(hub.historyBlock(dir));
-      out();
-    }
-    firstVisit = false;
+    hub.farewell = hasHistory ? hub.historyBlock(dir) : null;
+    hub.page(dir, hasHistory ? hub.historyBlock(dir) : chalk.dim(' no sessions logged for this folder yet'), ...extra);
+    extra = [];
     const states = await hub.states();
 
     let agentId: AgentId | null = null;
     if (agentArg) {
       const st = states.find((s) => s.id === agentArg)!;
       if (!st.detect.installed) {
-        out(chalk.red(` ${st.displayName} is not installed`) + chalk.dim(`  (${hub.detector ? '' : ''}install: ${agentArg === 'claude' ? 'npm i -g @anthropic-ai/claude-code' : 'npm i -g @openai/codex'})`));
+        const a = adapters.find((x) => x.id === agentArg)!;
+        extra = [chalk.red(` ${st.displayName} is not installed`) + chalk.dim(`  install: ${a.installHint}`)];
         agentArg = null;
         continue;
       }
-      if (st.login === 'logged-out') {
-        await loginFlow(hub, dir, agentArg);
-      }
+      if (st.login === 'logged-out') await loginFlow(hub, dir, agentArg);
       agentId = agentArg;
       agentArg = null;
     } else {
@@ -208,24 +219,21 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
       const choice = await pickAgent(states, label, { unpriced: hub.index.unpricedModels(dir), hasHistory, ascii: hub.ascii, resumable: [...resumable.keys()] });
       if ('quit' in choice) return 'quit';
       if ('changeProject' in choice) return 'project';
-      if ('resumeLast' in choice) {
-        const result = await sessionLoop(hub, dir, choice.resumeLast, resumable.get(choice.resumeLast) ?? null);
-        if (result !== 'agent') return result;
-        continue;
-      }
       if ('history' in choice) {
-        out();
-        out(hub.sessionsBlock(dir));
-        out();
+        extra = [hub.sessionsBlock(dir)];
         continue;
       }
       if ('price' in choice) {
+        hub.page(dir, chalk.bold(` Add a price for ${choice.price}`));
         await addPriceFlow(choice.price, paths().pricing);
         await hub.reloadPricing();
+        hub.page(dir);
         await hub.refresh(dir);
-        out();
-        out(hub.historyBlock(dir));
-        out();
+        continue;
+      }
+      if ('resumeLast' in choice) {
+        const result = await sessionLoop(hub, dir, choice.resumeLast, resumable.get(choice.resumeLast) ?? null);
+        if (result !== 'agent') return result;
         continue;
       }
       if ('login' in choice) {
@@ -244,20 +252,22 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
 async function loginFlow(hub: Hub, dir: string, id: AgentId): Promise<void> {
   const adapter = adapters.find((a) => a.id === id)!;
   const cmd = adapter.loginCommand();
-  out(chalk.dim(`\n running: ${cmd.cmd} ${cmd.args.join(' ')}\n`));
+  hub.page(dir, chalk.dim(` running: ${cmd.cmd} ${cmd.args.join(' ')}`));
   await runInPty({ cmd: cmd.cmd, args: cmd.args, cwd: dir, meter: false }).exited;
   await hub.states(true);
 }
 
-/** Run an agent, show the summary, and handle the Next menu until the user leaves this agent. */
+/** Run an agent, show the summary page, and handle the Next menu until the user leaves this agent. */
 async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialResumeArgs: string[] | null = null): Promise<Flow | 'agent'> {
   let agentId = startAgent;
   let resumeArgs: string[] | null = initialResumeArgs;
   let lastSessionId: string | null = null;
   for (;;) {
     const adapter = adapters.find((a) => a.id === agentId)!;
+    hub.page(dir); // the agent draws over this; the meter takes the last row
     const result = await runAgentSession(adapter, dir, hub.pricing, hub.config, [...(resumeArgs ?? []), ...hub.agentArgs]);
     hub.index.markViaHub(result.files);
+    hub.page(dir);
     await hub.refresh(dir);
     // A resumed session that got no new prompt writes nothing to its log; keep offering the session we came from.
     const sessionId: string | null = result.sessionId ?? (resumeArgs ? lastSessionId : null);
@@ -265,16 +275,15 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
     lastSessionId = sessionId;
 
     const o = hub.ropts();
-    out();
-    out(renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), sessionId, o));
-    out();
-    out(hub.historyBlock(dir));
-    out();
-
+    const sessionBlock = renderSessionBlock(agentId, result.metrics, result.elapsedMs, sessionCost(hub.pricing, result.metrics), sessionId, o);
+    hub.farewell = sessionBlock + '\n\n' + hub.historyBlock(dir);
+    let extra: string[] = [];
     const states = await hub.states();
     const me = states.find((s) => s.id === agentId)!;
     const other = states.find((s) => s.id !== agentId) ?? null;
     for (;;) {
+      hub.page(dir, sessionBlock, hub.historyBlock(dir), ...extra);
+      extra = [];
       const next = await select({
         message: 'Next',
         choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: canResumeArgs !== null, hasHistory: true })),
@@ -284,9 +293,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
       if (next === 'project') return 'project';
       if (next === 'switch') return 'agent';
       if (next === 'history') {
-        out();
-        out(hub.sessionsBlock(dir));
-        out();
+        extra = [hub.sessionsBlock(dir)];
         continue;
       }
       if (next === 'resume') {
@@ -302,9 +309,21 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
   }
 }
 
-main()
-  .then(() => process.exit(0))
+const hubRef: { hub: Hub | null } = { hub: null };
+function restore(): void {
+  const hub = hubRef.hub;
+  if (!hub) return;
+  hub.leaveFullScreen();
+  if (hub.farewell) out('\n' + hub.farewell + '\n');
+}
+
+main(hubRef)
+  .then(() => {
+    restore();
+    process.exit(0);
+  })
   .catch((err: unknown) => {
+    restore();
     // Ctrl-C inside a prompt is a normal way to leave.
     if (err instanceof Error && err.name === 'ExitPromptError') process.exit(0);
     process.stderr.write(`${chalk.red('supercoder:')} ${err instanceof Error ? err.message : String(err)}\n`);

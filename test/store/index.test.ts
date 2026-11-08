@@ -328,3 +328,17 @@ describe('SessionIndex cache vs pricing', () => {
     expect(same.forProject(project).length).toBeGreaterThan(0);
   });
 });
+
+describe('SessionIndex: sessions without tokens', () => {
+  it('a transcript with a prompt but no reply is not a session and makes no row of its own', async () => {
+    const slugDir = join(claudeRoot, claudeSlug(projectKey(project)));
+    writeFileSync(join(slugDir, 'abandoned.jsonl'), JSON.stringify({ type: 'user', uuid: 'u', promptId: 'q', timestamp: '2026-11-09T10:00:00.000Z', cwd: projectKey(project), message: { role: 'user', content: 'never answered' } }) + '\n');
+    const { idx } = make();
+    await idx.refresh(project);
+    const rows = idx.totalsByAgent(project).filter((r) => r.agent === 'claude');
+    expect(rows.length).toBe(1);
+    expect(rows[0].model).toBe('claude-fable-5-1');
+    expect(rows[0].sessions).toBe(1);
+    expect(idx.recentSessions(project, 10).some((r) => r.file.endsWith('abandoned.jsonl'))).toBe(false);
+  });
+});
