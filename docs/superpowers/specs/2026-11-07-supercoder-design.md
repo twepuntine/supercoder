@@ -161,4 +161,21 @@ Operational findings carried into the plan:
 
 ## Verification
 
-*(filled in after Task 11)*
+Automated: `npm test` → 14 files, 92 tests green (parsers, aggregator, pricing, follower, status line, filter, runner integration under a real pty, index, projects, summary); `npm run typecheck` clean; `npm run build` produces `dist/cli.js`.
+
+End to end (2026-11-07, this Mac, built CLI driven inside an outer pty by a headless-xterm harness; both agents logged in):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | New project `~/Projects/sc-e2e` created through the hub with `.git` | PASS |
+| 2 | Claude Code: prompt that runs one shell command → bar shows `in 34  out 109  cache 115.2k │ ~$0.38 │ last 6.2s · 18 tok/s`; session block says **1 turn** | PASS |
+| 3 | Resize 120×40 → 100×30 mid-session: bar on the new last row, exactly once, Claude redraws cleanly | PASS |
+| 4 | jq over the Claude transcript (distinct `requestId`): output 109, input 34, cache read 86,977 + write 28,221 = 115.2k, one `promptId` | matches |
+| 5 | Codex CLI: same prompt → bar `in 22.2k  out 60  cache 21.9k │ — │ last 4.6s · 13 tok/s`, model `gpt-6-astra`, cost `—` with footnote; jq Σ(input−cached) = 22,227, cached 21,888, output 60, 1 `task_complete` | PASS / matches |
+| 6 | `codex exec` run directly in the folder, then hub: Codex row shows **2** sessions | PASS |
+| 7 | Existing folder never used through the hub (this repo): Claude history appears (2 sessions, 21 + 1 turns, incl. a subagent transcript); first index of ~360 Codex files took 44 ms | PASS |
+| 8 | Log out / log in flow | **not exercised** — would log the user out of Codex; the login path is covered by unit tests for `loginCommand` and the runner's `meter: false` mode |
+
+Observed while verifying (not defects in the hub): both agents show first-run dialogs in a new folder (Claude trust, Codex update + trust) and drop or misread keystrokes sent within ~1 s of a dialog appearing; Codex can be redirected to another folder from its own pickers, in which case its session is correctly **not** counted for the launch folder; any session an agent writes for the folder while a launch is open is counted (a concurrent `codex exec` showed up on the bar), which is the intended "what did this folder cost" semantics.
+
+Change made as a result of E2E: the CLI ignores `SIGINT` at the process level, because a double Ctrl-C used to quit Codex could land its second keystroke on the hub after Codex had exited and kill it before the summary printed.

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentAdapter, AgentId } from '../agents/types.js';
 import { Aggregator, latencyMs } from '../metrics/aggregate.js';
@@ -61,9 +61,28 @@ function listJsonl(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function firstLineOf(text: string): string {
-  const i = text.indexOf('\n');
-  return i >= 0 ? text.slice(0, i) : text;
+/** First complete line of a file without reading the whole thing; null if no newline yet. */
+function readFirstLine(file: string): string | null {
+  const CHUNK = 64 * 1024;
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, 'r');
+    let acc = Buffer.alloc(0);
+    for (let pos = 0; pos < 64 * CHUNK; pos += CHUNK) {
+      const buf = Buffer.alloc(CHUNK);
+      const n = readSync(fd, buf, 0, CHUNK, pos);
+      if (n <= 0) return null;
+      acc = Buffer.concat([acc, buf.subarray(0, n)]);
+      const i = acc.indexOf(0x0a);
+      if (i >= 0) return acc.subarray(0, i).toString('utf8');
+      if (n < CHUNK) return null;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 function mostFrequent(xs: (string | null)[]): string | null {
@@ -126,15 +145,17 @@ export class SessionIndex {
         const prev = this.files.get(file);
         if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) continue;
         if (prev && !prev.accepted) continue; // another project's session: never read again
+        const first = readFirstLine(file);
+        if (first === null) continue; // nothing complete written yet; look again next time
+        const accepted = spec.accept(file, first);
+        if (!accepted) {
+          this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, accepted: false, record: null });
+          continue;
+        }
         let text: string;
         try {
           text = readFileSync(file, 'utf8');
         } catch {
-          continue;
-        }
-        const accepted = spec.accept(file, firstLineOf(text));
-        if (!accepted) {
-          this.files.set(file, { size: st.size, mtimeMs: st.mtimeMs, accepted: false, record: null });
           continue;
         }
         const record = this.parse(adapter, key, file, text);
