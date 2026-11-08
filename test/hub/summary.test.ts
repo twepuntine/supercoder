@@ -26,7 +26,7 @@ describe('renderSessionBlock', () => {
   it('shows agent, model, elapsed, turns, tokens, cost, latency and tok/s', () => {
     const s = strip(renderSessionBlock('codex', metrics, 862_000, 0.4712));
     expect(s).toContain('codex · gpt-6-astra');
-    expect(s).toContain('14:22');
+    expect(s).toContain('14m22s');
     expect(s).toContain('7 turns');
     expect(s).toContain('in 48.2k');
     expect(s).toContain('out 6.1k');
@@ -48,7 +48,7 @@ describe('renderComparison', () => {
     const lines = strip(renderComparison(rows, [])).split('\n').filter((l) => l.trim());
     expect(lines[0]).toMatch(/agent\s+model\s+sess\s+tokens\s+est\.\$\s+avg lat\s+tok\/s/);
     expect(lines[1]).toMatch(/^\s*claude\s+claude-fable-5-1\s+3\s+224\.0k\s+~\$1\.84\s+4\.1s\s+52\s*$/);
-    expect(lines[2]).toMatch(/^\s*codex\s+gpt-6-astra\s+2\s+96\.0k\s+—\s+3\.6s\s+44\s*$/);
+    expect(lines[2]).toMatch(/^\s*codex\s+gpt-6-astra\s+2\s+96\.0k\s+no price\s+3\.6s\s+44\s*$/);
     // columns line up: every "tokens" value ends where the header's "tokens" ends
     const col = lines[0].indexOf('tokens') + 'tokens'.length;
     expect(lines[1].slice(0, col).trimEnd().endsWith('224.0k')).toBe(true);

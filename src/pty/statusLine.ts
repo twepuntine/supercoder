@@ -1,18 +1,46 @@
-import chalk from 'chalk';
 import type { TokenUsage } from '../metrics/types.js';
+
+export interface Glyphs {
+  clock: string;
+  sep: string;
+  dot: string;
+  on: string;
+  off: string;
+  bad: string;
+  pointer: string;
+}
+
+export function glyphs(ascii: boolean): Glyphs {
+  return ascii
+    ? { clock: 't', sep: '|', dot: '.', on: '*', off: 'o', bad: 'x', pointer: '>' }
+    : { clock: '⏱', sep: '│', dot: '·', on: '●', off: '○', bad: '✗', pointer: '❯' };
+}
 
 export interface MeterState {
   agent: string;
   model: string | null;
-  project: string;
+  /** Display name for the model; falls back to the raw id. */
+  modelName: string | null;
   elapsedMs: number;
   totals: TokenUsage;
   estCostUsd: number | null;
-  lastLatencyMs: number | null;
+  /** false → the model has no usable price ("no price"). */
+  priced: boolean;
+  lastTurnCostUsd: number | null;
+  /** Show "+$x" for the last turn (the session runtime keeps it on for a few seconds). */
+  showDelta: boolean;
+  lastTurnMs: number | null;
   lastTokPerSec: number | null;
+  /** Tokens the last completed turn sent (input + cache); null before the first turn. */
+  contextTokens: number | null;
+  contextWindow: number | null;
+  overBudget: boolean;
+  style: 'inverse' | 'dim';
+  ascii: boolean;
 }
 
-export const MIN_COLS = 60;
+export const MIN_COLS = 40;
+export const FULL_COLS = 60;
 
 export function fmtTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -20,21 +48,19 @@ export function fmtTokens(n: number): string {
   return String(Math.round(n));
 }
 
+/** 12s · 14m22s · 1h04m */
 export function fmtDuration(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
+  if (total < 60) return `${total}s`;
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  const mm = String(m).padStart(2, '0');
-  const ss = String(s).padStart(2, '0');
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  if (h === 0) return `${m}m${String(s).padStart(2, '0')}s`;
+  return `${h}h${String(m).padStart(2, '0')}m`;
 }
 
-export function fmtCost(usd: number | null): string {
-  return usd === null ? '—' : `~$${usd.toFixed(2)}`;
-}
-
-export function fmtLatency(ms: number | null): string {
+/** Turn time: one decimal under a minute, then m s. */
+export function fmtTurn(ms: number | null): string {
   if (ms === null) return '—';
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const m = Math.floor(ms / 60_000);
@@ -42,45 +68,76 @@ export function fmtLatency(ms: number | null): string {
   return `${m}m${String(s).padStart(2, '0')}s`;
 }
 
-/** One line, exactly `cols` wide (ANSI excluded), or '' when the terminal is too narrow. */
+/** Back-compat alias used by older renderers. */
+export const fmtLatency = fmtTurn;
+
+export function fmtCost(usd: number | null, opts?: { partial?: boolean }): string {
+  if (usd === null) return 'no price';
+  return `~$${usd.toFixed(2)}${opts?.partial ? '+' : ''}`;
+}
+
+export function fmtPct(n: number | null): string {
+  return n === null ? '' : `${Math.round(n * 100)}%`;
+}
+
+const RED = (s: string) => `\x1b[31m${s}\x1b[39m`;
+
+/** One line, exactly `cols` wide (ANSI excluded); short form under 60 cols; '' under 40. */
 export function formatStatusLine(s: MeterState, cols: number): string {
   if (cols < MIN_COLS) return '';
+  const g = glyphs(s.ascii);
+  const SEP = ` ${g.sep} `;
 
-  const build = (opts: { tokps: boolean; cache: boolean; elapsed: boolean; project: boolean }): string[] => {
-    const segs: string[] = [];
-    segs.push(s.model ? `${s.agent} · ${s.model}` : s.agent);
-    if (opts.project) segs.push(s.project);
-    if (opts.elapsed) segs.push(`⏱ ${fmtDuration(s.elapsedMs)}`);
-    let tokens = `in ${fmtTokens(s.totals.input)}  out ${fmtTokens(s.totals.output)}`;
-    if (opts.cache) tokens += `  cache ${fmtTokens(s.totals.cacheRead + s.totals.cacheWrite)}`;
-    segs.push(tokens);
-    segs.push(fmtCost(s.estCostUsd));
-    let perf = `last ${fmtLatency(s.lastLatencyMs)}`;
-    if (opts.tokps && s.lastTokPerSec !== null) perf += ` · ${Math.round(s.lastTokPerSec)} tok/s`;
-    segs.push(perf);
-    return segs;
+  const costText = () => {
+    const base = s.priced ? fmtCost(s.estCostUsd ?? 0) : fmtCost(null);
+    const delta = s.priced && s.showDelta && s.lastTurnCostUsd !== null ? ` +$${s.lastTurnCostUsd.toFixed(2)}` : '';
+    return base + delta;
   };
 
-  const attempts = [
-    { tokps: true, cache: true, elapsed: true, project: true },
-    { tokps: false, cache: true, elapsed: true, project: true },
-    { tokps: false, cache: false, elapsed: true, project: true },
-    { tokps: false, cache: false, elapsed: false, project: true },
-    { tokps: false, cache: false, elapsed: false, project: false },
+  if (cols < FULL_COLS) {
+    const baseCost = s.priced ? fmtCost(s.estCostUsd ?? 0) : fmtCost(null);
+    const short = ` ${s.agent} ${fmtTokens(s.totals.input)}/${fmtTokens(s.totals.output)} ${baseCost}`;
+    const plain = short.length > cols ? short.slice(0, cols) : short.padEnd(cols);
+    return s.overBudget ? plain.replace(baseCost, RED(baseCost)) : plain;
+  }
+
+  const build = (o: { up: boolean; tokps: boolean; ctx: boolean; cache: boolean }): { plain: string[]; cost: string } => {
+    const segs: string[] = [];
+    segs.push(s.modelName || s.model ? `${s.agent} ${g.dot} ${s.modelName ?? s.model}` : s.agent);
+    if (o.ctx && s.contextTokens !== null) {
+      const pct = s.contextWindow ? ` ${fmtPct(s.contextTokens / s.contextWindow)}` : '';
+      segs.push(`ctx ${fmtTokens(s.contextTokens)}${pct}`);
+    }
+    let tokens = `in ${fmtTokens(s.totals.input)}  out ${fmtTokens(s.totals.output)}`;
+    if (o.cache) tokens += `  cache ${fmtTokens(s.totals.cacheRead + s.totals.cacheWrite)}`;
+    segs.push(tokens);
+    const cost = costText();
+    segs.push(cost);
+    let perf = `turn ${fmtTurn(s.lastTurnMs)}`;
+    if (o.tokps && s.lastTokPerSec !== null) perf += ` ${g.dot} ${Math.round(s.lastTokPerSec)} tok/s`;
+    segs.push(perf);
+    if (o.up) segs.push(`up ${fmtDuration(s.elapsedMs)}`);
+    return { plain: segs, cost };
+  };
+
+  const ladder = [
+    { up: true, tokps: true, ctx: true, cache: true },
+    { up: false, tokps: true, ctx: true, cache: true },
+    { up: false, tokps: false, ctx: true, cache: true },
+    { up: false, tokps: false, ctx: false, cache: true },
+    { up: false, tokps: false, ctx: false, cache: false },
   ];
 
-  const SEP = ' │ ';
-  let plain = '';
   let segs: string[] = [];
-  for (const a of attempts) {
-    segs = build(a);
+  let cost = '';
+  let plain = '';
+  for (const o of ladder) {
+    ({ plain: segs, cost } = build(o));
     plain = ' ' + segs.join(SEP);
     if (plain.length <= cols) break;
   }
-  if (plain.length > cols) {
-    // Still too wide (very long model name): hard-truncate the last attempt.
-    return (' ' + segs.join(SEP)).slice(0, cols);
-  }
-  const padded = segs.join(chalk.dim(SEP)) + ' '.repeat(cols - plain.length);
-  return ' ' + padded;
+  if (plain.length > cols) return plain.slice(0, cols);
+
+  const padded = plain.padEnd(cols);
+  return s.overBudget ? padded.replace(cost, RED(cost)) : padded;
 }

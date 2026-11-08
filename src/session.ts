@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+
 import type { AgentAdapter, ParseContext } from './agents/types.js';
 import { Aggregator } from './metrics/aggregate.js';
 import { costUsd, type PricingTable } from './metrics/pricing.js';
@@ -43,17 +43,26 @@ export async function runAgentSession(adapter: AgentAdapter, projectDir: string,
 
   const paint = () => {
     const m = agg.metrics();
+    const cost = costUsd(pricing, m.model, m.totals);
     handle.setMeter(
       formatStatusLine(
         {
           agent: adapter.id,
           model: m.model,
-          project: basename(projectDir),
+          modelName: m.model,
           elapsedMs: Date.now() - started,
           totals: m.totals,
-          estCostUsd: costUsd(pricing, m.model, m.totals),
-          lastLatencyMs: m.lastLatencyMs,
+          estCostUsd: cost,
+          priced: cost !== null,
+          lastTurnCostUsd: null,
+          showDelta: false,
+          lastTurnMs: m.lastLatencyMs,
           lastTokPerSec: m.lastTokPerSec,
+          contextTokens: null,
+          contextWindow: null,
+          overBudget: false,
+          style: 'inverse',
+          ascii: false,
         },
         process.stdout.columns || 80,
       ),
