@@ -91,3 +91,16 @@ describe('loadConfig', () => {
     expect(warning).toContain(p);
   });
 });
+
+describe('busy-check paths', () => {
+  it('paths() has a locks dir under the config dir and claudeSessionsDir() honours its override', async () => {
+    const { claudeSessionsDir } = await import('../src/config.js');
+    process.env.SUPERCODER_CONFIG_DIR = '/tmp/sc-test-cfg';
+    expect(paths().locks).toBe('/tmp/sc-test-cfg/locks');
+    process.env.SUPERCODER_CLAUDE_SESSIONS_DIR = '/tmp/cs';
+    expect(claudeSessionsDir()).toBe('/tmp/cs');
+    delete process.env.SUPERCODER_CLAUDE_SESSIONS_DIR;
+    expect(claudeSessionsDir().endsWith('/.claude/sessions')).toBe(true);
+    delete process.env.SUPERCODER_CONFIG_DIR;
+  });
+});

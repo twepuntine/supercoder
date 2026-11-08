@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { writeFileAtomic } from './atomicWrite.js';
 import { projectKey } from './projectKey.js';
 
 export const MAX_RECENT = 10;
@@ -18,8 +18,7 @@ export function pushRecent(path: string, dir: string): string[] {
   const key = projectKey(dir);
   const next = [key, ...loadRecent(path).map(projectKey).filter((k) => k !== key)].slice(0, MAX_RECENT);
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify(next, null, 2) + '\n');
+    writeFileAtomic(path, JSON.stringify(next, null, 2) + '\n');
   } catch {
     // best effort: the list still works for this run
   }

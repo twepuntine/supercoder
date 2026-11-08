@@ -8,19 +8,25 @@ export function configDir(): string {
   return process.env.SUPERCODER_CONFIG_DIR || join(homedir(), '.config', 'supercoder');
 }
 
-export function paths(): { index: string; projects: string; pricing: string; config: string } {
+export function paths(): { index: string; projects: string; pricing: string; config: string; locks: string } {
   const dir = configDir();
   return {
     index: join(dir, 'index.json'),
     projects: join(dir, 'projects.json'),
     pricing: join(dir, 'pricing.json'),
     config: join(dir, 'config.json'),
+    locks: join(dir, 'locks'),
   };
 }
 
 /** Root of Claude Code's per-project transcript directories. Read-only. */
 export function claudeProjectsDir(): string {
   return process.env.SUPERCODER_CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
+}
+
+/** Claude Code's per-process session markers (<pid>.json with cwd). Read-only. */
+export function claudeSessionsDir(): string {
+  return process.env.SUPERCODER_CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions');
 }
 
 /** Root of Codex CLI's session rollouts. Read-only. */
