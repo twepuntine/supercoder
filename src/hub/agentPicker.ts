@@ -1,4 +1,4 @@
-import { select } from '@inquirer/prompts';
+import { select, Separator } from '@inquirer/prompts';
 import chalk from 'chalk';
 import type { AgentId, DetectResult, LoginStatus } from '../agents/types.js';
 
@@ -29,13 +29,14 @@ function agentLine(s: AgentState): string {
 }
 
 export async function pickAgent(states: AgentState[], projectLabel: string): Promise<AgentChoice> {
-  const choices: { name: string; value: string; disabled?: boolean | string }[] = states.map((s) => ({
+  const choices: (Separator | { name: string; value: string; disabled?: boolean | string })[] = states.map((s) => ({
     name: agentLine(s),
     value: `agent:${s.id}`,
-    disabled: s.detect.installed ? false : 'not installed',
+    // the label already says "not installed"; `true` keeps inquirer from appending its own tag
+    disabled: s.detect.installed ? false : true,
   }));
   const loggedOut = states.filter((s) => s.detect.installed && s.login !== 'logged-in');
-  choices.push({ name: chalk.dim('──'), value: '__sep__', disabled: true });
+  choices.push(new Separator());
   if (loggedOut.length) choices.push({ name: 'Log in to an agent', value: 'login' });
   choices.push({ name: 'Change project', value: 'project' });
   choices.push({ name: 'Quit', value: 'quit' });

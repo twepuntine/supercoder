@@ -2,7 +2,7 @@
 
 One terminal for **Codex CLI** and **Claude Code**, with the meter running.
 
-`supercoder` asks which project you're working on (new or existing), shows which agents are installed and logged in, and launches the one you pick inside that project. While the agent runs, the last row of your terminal shows a live meter fed from the agent's own session logs:
+`supercoder` asks which project you're working on (new or existing), shows which agents are installed and logged in, and launches the one you pick inside that project. Folder prompts complete as you type: `~` works, matching directories are listed, **Tab** completes the highlighted one (a trailing `/` descends into it), Enter accepts. While the agent runs, the last row of your terminal shows a live meter fed from the agent's own session logs:
 
 ```
  codex · gpt-6-astra │ myapp │ ⏱ 14:22 │ in 48.2k  out 6.1k  cache 31.0k │ ~$0.47 │ last 3.8s · 41 tok/s
