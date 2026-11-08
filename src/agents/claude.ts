@@ -1,6 +1,7 @@
-import { join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { claudeProjectsDir } from '../config.js';
 import type { TurnEvent } from '../metrics/types.js';
+import { projectKey } from '../store/projectKey.js';
 import { detectBinary } from './exec.js';
 import { parseJsonObject, type AgentAdapter, type ParseContext } from './types.js';
 
@@ -70,6 +71,8 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
     const ev: TurnEvent = { turnId };
     const ts = str(o.timestamp);
     if (ts) ev.startedAt = ts;
+    const prompt = truncatePrompt(leadingText(message.content));
+    if (prompt) ev.prompt = prompt;
     return [ev];
   }
 
@@ -105,6 +108,24 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
   return [];
 }
 
+export const PROMPT_MAX = 80;
+
+/** First line of the prompt, whitespace collapsed, cut to PROMPT_MAX chars with an ellipsis. */
+export function truncatePrompt(text: string | null): string | undefined {
+  if (!text) return undefined;
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return undefined;
+  return flat.length > PROMPT_MAX ? flat.slice(0, PROMPT_MAX - 1) + '…' : flat;
+}
+
+const SUBAGENT_SEGMENT = `${sep}subagents${sep}`;
+
+function claudeSessionId(file: string): string | null {
+  if (file.includes(SUBAGENT_SEGMENT)) return null;
+  const id = basename(file, '.jsonl');
+  return id || null;
+}
+
 function sessionCwd(line: string): string | null {
   const o = parseJsonObject(line);
   if (!o || (o.type !== 'user' && o.type !== 'assistant')) return null;
@@ -128,15 +149,28 @@ export const claudeAdapter: AgentAdapter = {
   loginCommand() {
     return { cmd: 'claude', args: ['auth', 'login'] };
   },
-  launch(projectDir) {
+  launch(projectDir, extraArgs = []) {
+    const key = projectKey(projectDir);
     return {
       cmd: 'claude',
-      args: [],
-      logDir: join(claudeProjectsDir(), claudeSlug(projectDir)),
+      args: [...extraArgs],
+      logDir: join(claudeProjectsDir(), claudeSlug(key)),
       recursive: true,
-      accept: () => true,
+      // The slug directory decides membership; the cwd check only guards against slug collisions.
+      accept: (_file, firstLine) => {
+        const cwd = sessionCwd(firstLine);
+        return cwd === null || projectKey(cwd) === key;
+      },
     };
   },
+  resumeArgs(file) {
+    const id = claudeSessionId(file);
+    return id ? ['--resume', id] : null;
+  },
+  sessionId(file) {
+    return claudeSessionId(file);
+  },
+  installHint: 'npm i -g @anthropic-ai/claude-code',
   newContext(file, projectDir) {
     return { file, projectDir, state: {} };
   },

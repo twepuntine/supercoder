@@ -72,3 +72,38 @@ describe('codexAdapter.sessionCwd', () => {
     expect(codexAdapter.sessionCwd('garbage')).toBeNull();
   });
 });
+
+describe('codex adapter v2', () => {
+  const L = (type: string, payload: Record<string, unknown>, ts = '2026-11-07T10:00:00.000Z') => JSON.stringify({ timestamp: ts, type, payload });
+  const userMsg = (text: string) => L('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+  const started = (turnId: string) => L('event_msg', { type: 'task_started', turn_id: turnId });
+
+  it('the first non-tag user message after task_started becomes the turn prompt', () => {
+    const m = run([started('T1'), userMsg('<environment_context>\n<cwd>/p</cwd>'), userMsg('Run the shell command'), userMsg('later text')]);
+    expect(m.turns[0].prompt).toBe('Run the shell command');
+  });
+
+  it('a user message that arrives before task_started is kept and attached to the next turn', () => {
+    const m = run([userMsg('<environment_context>'), userMsg('hello there'), started('T1')]);
+    expect(m.turnCount).toBe(1);
+    expect(m.turns[0].prompt).toBe('hello there');
+  });
+
+  it('the fixture\'s user message becomes T1\'s prompt and token_count supplies the context window', () => {
+    const m = run(lines);
+    expect(m.turns[0].prompt).toBe('x');
+    expect(m.lastContextWindow).toBe(258_400);
+  });
+
+  it('sessionId and resumeArgs come from session_meta', () => {
+    expect(codexAdapter.sessionId('r.jsonl', lines[0])).toBe('01a1b897-0357-73d0-8314-fe0f5890b20e');
+    expect(codexAdapter.resumeArgs('r.jsonl', lines[0])).toEqual(['resume', '01a1b897-0357-73d0-8314-fe0f5890b20e']);
+    expect(codexAdapter.sessionId('r.jsonl', lines[1])).toBeNull();
+    expect(codexAdapter.resumeArgs('r.jsonl', 'garbage')).toBeNull();
+  });
+
+  it('launch appends extra args and exposes an install hint', () => {
+    expect(codexAdapter.launch('/p', ['--full-auto']).args).toEqual(['--full-auto']);
+    expect(codexAdapter.installHint).toBe('npm i -g @openai/codex');
+  });
+});

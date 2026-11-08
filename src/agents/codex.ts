@@ -1,17 +1,36 @@
 import { codexSessionsDir } from '../config.js';
 import type { TokenUsage, TurnEvent } from '../metrics/types.js';
 import { projectKey } from '../store/projectKey.js';
+import { truncatePrompt } from './claude.js';
 import { detectBinary } from './exec.js';
 import { parseJsonObject, type AgentAdapter, type ParseContext } from './types.js';
 
 interface CodexState {
   sawUsageRecord: boolean;
   currentTurnId: string | null;
+  /** A user message seen before its task_started; attached when the turn opens. */
+  pendingPrompt: string | null;
+  promptedTurns: Set<string>;
 }
 
 function state(ctx: ParseContext): CodexState {
-  if (!ctx.state.codex) ctx.state.codex = { sawUsageRecord: false, currentTurnId: null } satisfies CodexState;
+  if (!ctx.state.codex) {
+    ctx.state.codex = { sawUsageRecord: false, currentTurnId: null, pendingPrompt: null, promptedTurns: new Set<string>() } satisfies CodexState;
+  }
   return ctx.state.codex as CodexState;
+}
+
+/** The text of a user message item, or null for tool output / tagged context blocks. */
+function userMessageText(payload: Record<string, unknown>): string | null {
+  if (payload.type !== 'message' || payload.role !== 'user' || !Array.isArray(payload.content)) return null;
+  for (const block of payload.content) {
+    const b = obj(block);
+    if (b && b.type === 'input_text' && typeof b.text === 'string') {
+      const text = b.text.trim();
+      return text.startsWith('<') ? null : text;
+    }
+  }
+  return null;
 }
 
 function str(x: unknown): string | undefined {
@@ -46,6 +65,18 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
   const ts = str(o.timestamp);
 
   switch (o.type) {
+    case 'response_item': {
+      const text = userMessageText(payload);
+      if (!text) return [];
+      const prompt = truncatePrompt(text);
+      if (!prompt) return [];
+      if (st.currentTurnId && !st.promptedTurns.has(st.currentTurnId)) {
+        st.promptedTurns.add(st.currentTurnId);
+        return [{ turnId: st.currentTurnId, prompt }];
+      }
+      if (!st.currentTurnId && st.pendingPrompt === null) st.pendingPrompt = prompt;
+      return [];
+    }
     case 'turn_context': {
       const turnId = str(payload.turn_id);
       const model = str(payload.model);
@@ -67,6 +98,11 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
         st.currentTurnId = turnId;
         const ev: TurnEvent = { turnId };
         if (ts) ev.startedAt = ts;
+        if (st.pendingPrompt !== null) {
+          ev.prompt = st.pendingPrompt;
+          st.pendingPrompt = null;
+          st.promptedTurns.add(turnId);
+        }
         return [ev];
       }
       if (kind === 'task_complete') {
@@ -77,12 +113,17 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
         return [ev];
       }
       if (kind === 'token_count') {
-        // Legacy logs (no token_usage_record) only report usage here.
-        if (st.sawUsageRecord || !st.currentTurnId) return [];
+        if (!st.currentTurnId) return [];
         const info = obj(payload.info);
-        const last = info ? obj(info.last_token_usage) : null;
-        if (!last) return [];
-        return [{ turnId: st.currentTurnId, usage: mapUsage(last) }];
+        const events: TurnEvent[] = [];
+        const window = info ? num(info.model_context_window) : 0;
+        if (window > 0) events.push({ turnId: st.currentTurnId, contextWindow: window });
+        // Legacy logs (no token_usage_record) only report usage here.
+        if (!st.sawUsageRecord) {
+          const last = info ? obj(info.last_token_usage) : null;
+          if (last) events.push({ turnId: st.currentTurnId, usage: mapUsage(last) });
+        }
+        return events;
       }
       return [];
     }
@@ -91,11 +132,20 @@ function parseLine(line: string, ctx: ParseContext): TurnEvent[] {
   }
 }
 
-function sessionCwd(line: string): string | null {
+function sessionMeta(line: string): Record<string, unknown> | null {
   const o = parseJsonObject(line);
   if (!o || o.type !== 'session_meta') return null;
-  const payload = obj(o.payload);
+  return obj(o.payload);
+}
+
+function sessionCwd(line: string): string | null {
+  const payload = sessionMeta(line);
   return payload ? str(payload.cwd) ?? null : null;
+}
+
+function codexSessionId(line: string): string | null {
+  const payload = sessionMeta(line);
+  return payload ? str(payload.id) ?? null : null;
 }
 
 export const codexAdapter: AgentAdapter = {
@@ -115,11 +165,11 @@ export const codexAdapter: AgentAdapter = {
   loginCommand() {
     return { cmd: 'codex', args: ['login'] };
   },
-  launch(projectDir) {
+  launch(projectDir, extraArgs = []) {
     const key = projectKey(projectDir);
     return {
       cmd: 'codex',
-      args: [],
+      args: [...extraArgs],
       logDir: codexSessionsDir(),
       recursive: true,
       accept: (_file, firstLine) => {
@@ -128,6 +178,14 @@ export const codexAdapter: AgentAdapter = {
       },
     };
   },
+  resumeArgs(_file, firstLine) {
+    const id = codexSessionId(firstLine);
+    return id ? ['resume', id] : null;
+  },
+  sessionId(_file, firstLine) {
+    return codexSessionId(firstLine);
+  },
+  installHint: 'npm i -g @openai/codex',
   newContext(file, projectDir) {
     return { file, projectDir, state: {} };
   },

@@ -120,3 +120,38 @@ describe('claudeAdapter.sessionCwd', () => {
     expect(claudeAdapter.sessionCwd('garbage')).toBeNull();
   });
 });
+
+describe('claude adapter v2', () => {
+  const human = (text: string, promptId = 'p1', extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: 'user', uuid: 'u-' + promptId, promptId, timestamp: '2026-01-01T00:00:00.000Z', cwd: '/p', message: { role: 'user', content: text }, ...extra });
+
+  it('the turn-opening event carries the prompt, truncated to 80 chars', () => {
+    const long = 'Please refactor the entire authentication module so that every session token is rotated hourly and logged';
+    const m = run([human(long), human('meta text', 'p1', { isMeta: true })]);
+    expect(m.turns[0].prompt).toBe(long.slice(0, 79) + '…');
+    expect(m.turns[0].prompt!.length).toBe(80);
+    expect(run([human('short one')]).turns[0].prompt).toBe('short one');
+  });
+
+  it('accept() tolerates a missing cwd and rejects another project\'s cwd (slug collision)', () => {
+    const spec = claudeAdapter.launch('/Users/me/a/b-c');
+    expect(spec.accept('f.jsonl', '{"type":"summary"}')).toBe(true);
+    expect(spec.accept('f.jsonl', human('x', 'p', { cwd: '/Users/me/a/b-c' }))).toBe(true);
+    expect(spec.accept('f.jsonl', human('x', 'p', { cwd: '/Users/me/a/b/c' }))).toBe(false);
+  });
+
+  it('sessionId and resumeArgs come from the transcript file name; subagent files have none', () => {
+    const file = '/x/-p/04c62678-3444-46cf-88c7-f7359973107b.jsonl';
+    expect(claudeAdapter.sessionId(file, '{}')).toBe('04c62678-3444-46cf-88c7-f7359973107b');
+    expect(claudeAdapter.resumeArgs(file, '{}')).toEqual(['--resume', '04c62678-3444-46cf-88c7-f7359973107b']);
+    const sub = '/x/-p/04c62678-3444-46cf-88c7-f7359973107b/subagents/agent-1.jsonl';
+    expect(claudeAdapter.sessionId(sub, '{}')).toBeNull();
+    expect(claudeAdapter.resumeArgs(sub, '{}')).toBeNull();
+  });
+
+  it('launch appends extra args and exposes an install hint', () => {
+    expect(claudeAdapter.launch('/p', ['--model', 'opus']).args).toEqual(['--model', 'opus']);
+    expect(claudeAdapter.launch('/p').args).toEqual([]);
+    expect(claudeAdapter.installHint).toBe('npm i -g @anthropic-ai/claude-code');
+  });
+});

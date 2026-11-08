@@ -36,7 +36,14 @@ export interface AgentAdapter {
   detect(exec: Exec): Promise<DetectResult>;
   loginStatus(exec: Exec): Promise<LoginStatus>;
   loginCommand(): { cmd: string; args: string[] };
-  launch(projectDir: string): LaunchSpec;
+  /** How to start the agent in a project; `extraArgs` are appended to the command line. */
+  launch(projectDir: string, extraArgs?: string[]): LaunchSpec;
+  /** Arguments that reopen the session recorded in `file`; null when the file is not a resumable session. */
+  resumeArgs(file: string, firstLine: string): string[] | null;
+  /** The agent's own id for the session in `file`, for display; null when none. */
+  sessionId(file: string, firstLine: string): string | null;
+  /** One-line install command shown when the binary is missing. */
+  installHint: string;
   newContext(file: string, projectDir: string): ParseContext;
   /** One JSONL line → zero or more partial turn events. Never throws. */
   parseLine(line: string, ctx: ParseContext): TurnEvent[];
