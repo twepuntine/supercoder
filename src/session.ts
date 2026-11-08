@@ -1,7 +1,9 @@
-
+import { sep } from 'node:path';
 import type { AgentAdapter, ParseContext } from './agents/types.js';
-import { Aggregator } from './metrics/aggregate.js';
-import { costUsd, type PricingTable } from './metrics/pricing.js';
+import { defaultConfig, type Config } from './config.js';
+import { decideMeter } from './meter.js';
+import { MultiAggregator } from './metrics/aggregate.js';
+import type { PricingTable } from './metrics/pricing.js';
 import { followDir } from './metrics/tailer.js';
 import type { SessionMetrics } from './metrics/types.js';
 import { runInPty } from './pty/runner.js';
@@ -13,60 +15,79 @@ export interface SessionResult {
   /** Log files the agent wrote to during this launch. */
   files: string[];
   exitCode: number;
+  /** The primary transcript of this launch (first non-subagent file touched), for resume. */
+  primaryFile: string | null;
+  sessionId: string | null;
+  resumeArgs: string[] | null;
 }
 
 const METER_REFRESH_MS = 250;
 /** How long to keep following the logs after the agent exits, so its final lines are counted. */
 const SETTLE_MS = 400;
+const SUBAGENT_SEGMENT = `${sep}subagents${sep}`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Launch the agent in the project with the live meter and return what the logs said it did. */
-export async function runAgentSession(adapter: AgentAdapter, projectDir: string, pricing: PricingTable): Promise<SessionResult> {
-  const spec = adapter.launch(projectDir);
-  const agg = new Aggregator();
+export async function runAgentSession(
+  adapter: AgentAdapter,
+  projectDir: string,
+  pricing: PricingTable,
+  config: Config = defaultConfig(),
+  extraArgs: string[] = [],
+): Promise<SessionResult> {
+  const spec = adapter.launch(projectDir, [...config.extraArgs[adapter.id], ...extraArgs]);
+  const multi = new MultiAggregator();
   const contexts = new Map<string, ParseContext>();
-  const files = new Set<string>();
+  const firstLines = new Map<string, string>();
   const started = Date.now();
+  let lastTurnCompletedAt: number | null = null;
+  let completedTurns = 0;
+  let budgetAlerted = false;
+  let longTurnAlertedFor = 0;
 
-  const handle = runInPty({ cmd: spec.cmd, args: spec.args, cwd: projectDir, env: spec.env, meter: true });
+  // Ctrl-C belongs to the agent while it runs (forwarded as a keystroke); a stray one in the
+  // settle window after exit must not take the hub down before the summary prints.
+  const ignoreSigint = () => undefined;
+  process.on('SIGINT', ignoreSigint);
+
+  const handle = runInPty({ cmd: spec.cmd, args: spec.args, cwd: projectDir, env: spec.env, meter: true, style: config.barStyle });
 
   const follower = followDir(spec.logDir, { recursive: spec.recursive, accept: spec.accept }, ({ file, line }) => {
-    files.add(file);
+    if (!firstLines.has(file)) firstLines.set(file, line);
     let ctx = contexts.get(file);
     if (!ctx) {
       ctx = adapter.newContext(file, projectDir);
       contexts.set(file, ctx);
     }
-    for (const ev of adapter.parseLine(line, ctx)) agg.apply(ev);
+    const agg = multi.forFile(file, file.includes(SUBAGENT_SEGMENT));
+    const events = adapter.parseLine(line, ctx);
+    if (!events.length) return;
+    for (const ev of events) agg.apply(ev);
+    const timed = multi.metrics().turnsWithTime;
+    if (timed > completedTurns) {
+      completedTurns = timed;
+      lastTurnCompletedAt = Date.now();
+    }
   });
 
   const paint = () => {
-    const m = agg.metrics();
-    const cost = costUsd(pricing, m.model, m.totals);
-    handle.setMeter(
-      formatStatusLine(
-        {
-          agent: adapter.id,
-          model: m.model,
-          modelName: m.model,
-          elapsedMs: Date.now() - started,
-          totals: m.totals,
-          estCostUsd: cost,
-          priced: cost !== null,
-          lastTurnCostUsd: null,
-          showDelta: false,
-          lastTurnMs: m.lastLatencyMs,
-          lastTokPerSec: m.lastTokPerSec,
-          contextTokens: null,
-          contextWindow: null,
-          overBudget: false,
-          style: 'inverse',
-          ascii: false,
-        },
-        process.stdout.columns || 80,
-      ),
-    );
+    const now = Date.now();
+    const d = decideMeter({
+      agent: adapter.id,
+      metrics: multi.metrics(),
+      pricing,
+      config,
+      elapsedMs: now - started,
+      now,
+      lastTurnCompletedAt,
+      budgetAlerted,
+      longTurnAlertedFor,
+    });
+    budgetAlerted = d.budgetAlerted;
+    longTurnAlertedFor = d.longTurnAlertedFor;
+    handle.setMeter(formatStatusLine(d.state, process.stdout.columns || 80));
+    if (d.ringBell) handle.bell();
   };
   paint();
   const timer = setInterval(paint, METER_REFRESH_MS);
@@ -75,6 +96,18 @@ export async function runAgentSession(adapter: AgentAdapter, projectDir: string,
   clearInterval(timer);
   await sleep(SETTLE_MS);
   follower.close();
+  process.off('SIGINT', ignoreSigint);
 
-  return { metrics: agg.metrics(), elapsedMs: Date.now() - started, files: [...files], exitCode };
+  const files = multi.files();
+  const primaryFile = files.find((f) => !f.includes(SUBAGENT_SEGMENT)) ?? null;
+  const first = primaryFile ? firstLines.get(primaryFile) ?? '' : '';
+  return {
+    metrics: multi.metrics(),
+    elapsedMs: Date.now() - started,
+    files,
+    exitCode,
+    primaryFile,
+    sessionId: primaryFile ? adapter.sessionId(primaryFile, first) : null,
+    resumeArgs: primaryFile ? adapter.resumeArgs(primaryFile, first) : null,
+  };
 }

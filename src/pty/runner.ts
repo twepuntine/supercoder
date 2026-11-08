@@ -11,11 +11,15 @@ export interface RunOptions {
   env?: Record<string, string>;
   /** Reserve the last row for the meter. false = the child gets the whole terminal. */
   meter: boolean;
+  /** How the meter row is drawn: reverse video (default) or dim text. */
+  style?: 'inverse' | 'dim';
 }
 
 export interface RunHandle {
   /** Replace the meter text (already formatted to width). '' clears the row. */
   setMeter(line: string): void;
+  /** Ring the terminal bell once. */
+  bell(): void;
   exited: Promise<{ exitCode: number }>;
 }
 
@@ -74,9 +78,10 @@ export function runInPty(opts: RunOptions): RunHandle {
   let paintTimer: NodeJS.Timeout | null = null;
   let done = false;
 
+  const dim = opts.style === 'dim';
   const paint = () => {
     if (!opts.meter || done) return;
-    const body = meterLine ? `\x1b[7m${meterLine}\x1b[0m` : '';
+    const body = meterLine ? (dim ? `\x1b[2m${meterLine}\x1b[22m\x1b[0m` : `\x1b[7m${meterLine}\x1b[0m`) : '';
     out.write(`\x1b7\x1b[${rows};1H\x1b[2K${body}\x1b8`);
   };
   const schedulePaint = () => {
@@ -140,6 +145,9 @@ export function runInPty(opts: RunOptions): RunHandle {
     setMeter(line: string) {
       meterLine = line;
       schedulePaint();
+    },
+    bell() {
+      if (!done) out.write('\x07');
     },
     exited,
   };
