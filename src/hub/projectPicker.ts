@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import chalk from 'chalk';
+import { menuTheme } from './theme.js';
 import { projectKey } from '../store/projectKey.js';
 import { toInquirerChoices } from './agentPicker.js';
 import { projectMenuChoices } from './menus.js';
@@ -73,7 +74,7 @@ export async function pickProject(optsOrRecent: ProjectPickerOptions | string[])
     : optsOrRecent;
   const recent = opts.recent.map((dir) => ({ dir, exists: isDir(dir) }));
   const items = projectMenuChoices({ cwd: projectKey(opts.cwd), cwdIsProject: opts.cwdIsProject, recent, ascii: opts.ascii });
-  const answer = await select({ message: 'What are we working on?', choices: toInquirerChoices(items), pageSize: 14 });
+  const answer = await select({ message: 'What are we working on?', choices: toInquirerChoices(items), pageSize: 14, theme: menuTheme(opts.ascii) });
 
   if (answer === 'quit') return { quit: true };
   if (answer.startsWith('dir:')) return { dir: projectKey(answer.slice('dir:'.length)) };

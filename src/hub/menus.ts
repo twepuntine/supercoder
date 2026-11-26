@@ -1,10 +1,12 @@
 import chalk from 'chalk';
+import { homedir } from 'node:os';
 import { basename } from 'node:path';
 import type { AgentId } from '../agents/types.js';
 import { glyphs } from '../pty/statusLine.js';
 import type { AgentState } from './agentPicker.js';
 import type { BusyAgent } from './busy.js';
 import { writeFileAtomic } from '../store/atomicWrite.js';
+import { accent, agentColor, tildePath } from './theme.js';
 
 export type MenuItem =
   | { kind: 'item'; name: string; value: string; description?: string; disabled?: boolean }
@@ -19,16 +21,20 @@ export const INSTALL_HINTS: Record<AgentId, string> = {
   local: 'choose "Set up local model…"',
 };
 
-/** Project menu: the current folder first when it looks like a project, then recents, then the actions. */
-export function projectMenuChoices(i: { cwd: string; cwdIsProject: boolean; recent: { dir: string; exists: boolean }[]; ascii: boolean }): MenuItem[] {
+/** Project menu: the current folder first when it looks like a project, then recents, then the actions. Names line up in one column, paths are shortened to ~. */
+export function projectMenuChoices(i: { cwd: string; cwdIsProject: boolean; recent: { dir: string; exists: boolean }[]; ascii: boolean; home?: string }): MenuItem[] {
+  const home = i.home ?? homedir();
   const out: MenuItem[] = [];
-  if (i.cwdIsProject) out.push(item(`This folder  ${chalk.bold(basename(i.cwd))}  ${chalk.dim(i.cwd)}`, `dir:${i.cwd}`, { description: 'Enter to pick an agent here' }));
   const recents = i.recent.filter((r) => r.dir !== i.cwd);
+  const shown = [...(i.cwdIsProject ? [i.cwd] : []), ...recents.map((r) => r.dir)];
+  const nameCol = Math.min(28, Math.max(0, ...shown.map((d) => basename(d).length))) + 3;
+  const row = (dir: string) => `${chalk.bold(basename(dir).padEnd(nameCol))}${chalk.dim(tildePath(dir, home))}`;
+  if (i.cwdIsProject) out.push(item(`${row(i.cwd)}   ${accent('this folder')}`, `dir:${i.cwd}`, { description: 'Enter to pick an agent here' }));
   if (recents.length) {
     out.push(sep('recent'));
     for (const r of recents) {
-      if (r.exists) out.push(item(`${basename(r.dir)}  ${chalk.dim(r.dir)}`, `dir:${r.dir}`));
-      else out.push(item(chalk.dim(`${basename(r.dir)}  ${r.dir}  (missing)`), `missing:${r.dir}`, { disabled: true }));
+      if (r.exists) out.push(item(row(r.dir), `dir:${r.dir}`));
+      else out.push(item(chalk.dim(`${basename(r.dir).padEnd(nameCol)}${tildePath(r.dir, home)}  (missing)`), `missing:${r.dir}`, { disabled: true }));
     }
   }
   if (out.length) out.push(sep());
@@ -56,7 +62,7 @@ export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; 
   const out: MenuItem[] = [];
   const nameCol = Math.max(12, ...i.states.map((s) => s.displayName.length + 1));
   for (const s of i.states) {
-    const name = s.displayName.padEnd(nameCol);
+    const name = chalk.bold(agentColor(s.id, s.displayName.padEnd(nameCol)));
     if (s.id === 'local') {
       // The local model has no login and is "set up" rather than installed.
       if (!s.detect.installed) {

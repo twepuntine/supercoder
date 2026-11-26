@@ -21,12 +21,13 @@ describe('projectMenuChoices', () => {
       cwdIsProject: true,
       recent: [{ dir: '/Users/me/Projects/sc-e2e', exists: true }, { dir: '/Users/me/old/biller', exists: false }],
       ascii: false,
+      home: '/Users/me',
     });
     expect(names(xs)).toEqual([
-      'This folder  app  /Users/me/Projects/app',
+      'app      ~/Projects/app   this folder',
       '--recent',
-      'sc-e2e  /Users/me/Projects/sc-e2e',
-      'biller  /Users/me/old/biller  (missing)',
+      'sc-e2e   ~/Projects/sc-e2e',
+      'biller   ~/old/biller  (missing)',
       '--',
       'Existing project',
       'New project',

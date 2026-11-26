@@ -334,6 +334,22 @@ export class SessionIndex {
     return { today: sumCosts(since(dayStart)), week: sumCosts(since(weekStart)), all: sumCosts(records.map(costOf)) };
   }
 
+  /** Across every project the hub has indexed: the newest session, how many started today, and today's and the week's cost. */
+  overview(now: Date): { last: SessionRecord | null; todaySessions: number; today: CostResult; week: CostResult } {
+    const all = [...this.files.values()].map((e) => e.record).filter((r): r is SessionRecord => r !== null);
+    const primary = all.filter(isPrimary).sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''));
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekStart = now.getTime() - 7 * 24 * 3600 * 1000;
+    const startedIn = (r: SessionRecord, from: number) => r.startedAt !== null && Date.parse(r.startedAt) >= from && Date.parse(r.startedAt) <= now.getTime();
+    const costed = all.filter((r) => totalTokens(r.totals) > 0);
+    return {
+      last: primary[0] ?? null,
+      todaySessions: primary.filter((r) => startedIn(r, dayStart)).length,
+      today: sumCosts(costed.filter((r) => startedIn(r, dayStart)).map(costOf)),
+      week: sumCosts(costed.filter((r) => startedIn(r, weekStart)).map(costOf)),
+    };
+  }
+
   /** Primary sessions with at least one turn, newest first. */
   recentSessions(projectDir: string, n = 10): SessionRecord[] {
     return this.forProject(projectDir)
