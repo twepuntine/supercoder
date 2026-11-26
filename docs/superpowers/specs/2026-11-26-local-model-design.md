@@ -201,3 +201,14 @@ Local models cost nothing. Add the catalog tags to the bundled `pricing.json` wi
   - **Privacy proof:** during a local session started with MCP servers, hooks and plugins temporarily disabled (`-c` overrides for the test only), the `codex` process holds connections to `127.0.0.1` only (`lsof -i -a -p <pid>`). If Codex itself opens anything else, find the config key that stops it or report it to the user before shipping. Then run once with the user's real config and list which of their MCP servers or hooks connect out, so the README sentence is accurate.
   - A server the hub started is gone after the session; a server that was already running is left running.
 - Blocked path: fake facts of 8 GB RAM through an env override used only by tests, and confirm the page offers nothing but **Back to the menu** and no command was run.
+
+## Verified on 2026-11-26
+
+Measured on this Mac (M5 Max, 128 GB, Ollama 0.40.5, Codex CLI 0.167.0) with `gpt-oss:20b`.
+
+- **Local rollouts are marked** by `session_meta.payload.model_provider == "ollama"` (Codex's own sessions say `"openai"`). `turn_context.model` is the launched tag including `:latest`.
+- **Derived tag context is honoured.** `ollama ps` shows the Modelfile's `num_ctx` when Codex drives the model, and it overrides `OLLAMA_CONTEXT_LENGTH`.
+- **Launch needs three things the design did not list:** the derived tag with an explicit `:latest` (without it Codex does not find the model and tries to pull it), `-c model_provider=ollama` (without it the turn fails with a provider mismatch), and `-c model_context_window=<runContext>` (so Codex compacts before the window overflows).
+- **32K context does not work.** With the shared Codex home the prompt alone is 30–60K tokens (plugins and connectors), the tool definitions are cut off, and the model claims edits it never made. At 64K the same task succeeds. `gpt-oss:20b` therefore runs at 64K; it uses 13 GB at that size.
+- **Inherited `model_reasoning_effort`** did not break the local model.
+- **Connections:** with the shared `~/.codex`, the `codex` process held six TLS connections to `chatgpt.com` for the whole local session, with analytics, feedback and the update check switched off. With a clean, logged-out Codex home it held one connection, to `127.0.0.1:11434`, and the same task used 10.5K tokens instead of 131K.
