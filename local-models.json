@@ -4,6 +4,6 @@
   "models": [
     { "tag": "gpt-oss:120b", "downloadGb": 65, "maxContext": 131072, "runContext": 65536, "minMemoryGb": { "mac": 96, "linux": 80 }, "note": "best quality" },
     { "tag": "qwen3-coder:30b", "downloadGb": 19, "maxContext": 262144, "runContext": 65536, "minMemoryGb": { "mac": 32, "linux": 24 } },
-    { "tag": "gpt-oss:20b", "downloadGb": 14, "maxContext": 131072, "runContext": 32768, "minMemoryGb": { "mac": 16, "linux": 16 }, "note": "fastest" }
+    { "tag": "gpt-oss:20b", "downloadGb": 14, "maxContext": 131072, "runContext": 65536, "minMemoryGb": { "mac": 16, "linux": 16 }, "note": "fastest" }
   ]
 }
