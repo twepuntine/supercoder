@@ -16,7 +16,8 @@ export interface CliArgs {
   ascii: boolean;
 }
 
-const AGENTS: AgentId[] = ['claude', 'codex'];
+const AGENTS: AgentId[] = ['claude', 'codex', 'local'];
+const AGENT_LIST = `${AGENTS.slice(0, -1).join(', ')} or ${AGENTS.at(-1)}`;
 
 export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: true; args: CliArgs } | { ok: false; error: string } {
   const sep = argv.indexOf('--');
@@ -57,7 +58,7 @@ export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: t
 
   if (parsed.values.agent !== undefined) {
     const a = String(parsed.values.agent);
-    if (!AGENTS.includes(a as AgentId)) return { ok: false, error: `unknown agent "${a}" (use ${AGENTS.join(' or ')})` };
+    if (!AGENTS.includes(a as AgentId)) return { ok: false, error: `unknown agent "${a}" (use ${AGENT_LIST})` };
     args.agent = a as AgentId;
   }
   if (parsed.values.export !== undefined) {

@@ -24,6 +24,24 @@ function codexRollout(root: string, rel: string, cwd: string, mtimeMs: number): 
   return file;
 }
 
+describe('local model activity', () => {
+  it('reports a recent rollout in the local Codex home as the local agent', () => {
+    const codex = tmp();
+    const local = tmp();
+    codexRollout(local, '2026/11/08/rollout-a.jsonl', '/p/app', T0 - 30_000);
+    const busy = findBusy({ dir: '/p/app', locksDir: tmp(), claudeSessionsDir: tmp(), codexSessionsDir: codex, localSessionsDir: local, probe: probe({}), nowMs: T0 });
+    expect(busy).toEqual([{ agent: 'local', pid: null, sinceMs: T0 - 30_000, source: 'codex' }]);
+  });
+  it('reports Codex and the local model separately when both wrote recently', () => {
+    const codex = tmp();
+    const local = tmp();
+    codexRollout(codex, '2026/11/08/rollout-a.jsonl', '/p/app', T0 - 10_000);
+    codexRollout(local, '2026/11/08/rollout-b.jsonl', '/p/app', T0 - 20_000);
+    const busy = findBusy({ dir: '/p/app', locksDir: tmp(), claudeSessionsDir: tmp(), codexSessionsDir: codex, localSessionsDir: local, probe: probe({}), nowMs: T0 });
+    expect(busy.map((b) => b.agent).sort()).toEqual(['codex', 'local']);
+  });
+});
+
 describe('process probe', () => {
   it('psStartMs reads this process\'s start time regardless of the user\'s locale, and null for a dead pid', () => {
     const saved = process.env.LC_ALL;

@@ -17,6 +17,11 @@ const bad = (argv: string[]) => {
 };
 
 describe('parseCli', () => {
+  it('names all three agents when one is unknown', () => {
+    const r = parseCli(['--agent', 'gemini'], () => false);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('use claude, codex or local');
+  });
   it('no arguments → everything undecided', () => {
     expect(ok([])).toEqual({ dir: null, agent: null, agentArgs: [], history: false, json: false, export: null, help: false, version: false, ascii: false });
   });
@@ -27,6 +32,8 @@ describe('parseCli', () => {
   });
   it('agent and dir positionals in either order', () => {
     expect(ok(['codex'])).toMatchObject({ agent: 'codex', dir: null });
+    expect(ok(['local'])).toMatchObject({ agent: 'local', dir: null });
+    expect(ok(['--agent', 'local'])).toMatchObject({ agent: 'local' });
     expect(ok(['/p', 'codex'])).toMatchObject({ agent: 'codex', dir: '/p' });
     expect(ok(['claude', '/p'])).toMatchObject({ agent: 'claude', dir: '/p' });
     expect(ok(['--agent', 'claude', '/p'])).toMatchObject({ agent: 'claude', dir: '/p' });

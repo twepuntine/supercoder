@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeAdapter, claudeSlug } from '../../src/agents/claude.js';
 import { codexAdapter } from '../../src/agents/codex.js';
+import { localAdapter } from '../../src/agents/local.js';
 import type { AgentAdapter } from '../../src/agents/types.js';
 import { loadPricing } from '../../src/metrics/pricing.js';
 import { SessionIndex } from '../../src/store/index.js';
@@ -89,6 +90,34 @@ describe('SessionIndex', () => {
     await idx.refresh(project);
     expect(claude.parseLine).not.toHaveBeenCalled();
     expect(codex.parseLine).not.toHaveBeenCalled();
+  });
+
+  it('a local-model session is its own agent, priced at zero, and never counted as Codex', async () => {
+    const localHome = join(root, 'codex-local');
+    process.env.SUPERCODER_LOCAL_CODEX_HOME = localHome;
+    const day = join(localHome, 'sessions', '2026', '11', '26');
+    mkdirSync(day, { recursive: true });
+    const text = readFileSync(new URL('codex-local.jsonl', fixtures), 'utf8')
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l) => {
+        const o = JSON.parse(l) as { payload?: { cwd?: string } };
+        if (o.payload && 'cwd' in o.payload) o.payload.cwd = projectKey(project);
+        return JSON.stringify(o);
+      })
+      .join('\n') + '\n';
+    writeFileSync(join(day, 'rollout-local.jsonl'), text);
+    const idx = new SessionIndex({ cachePath, adapters: [claudeAdapter, codexAdapter, localAdapter], pricing: loadPricing() });
+    await idx.refresh(project);
+    await idx.refresh(project);
+    const recs = idx.forProject(project);
+    expect(recs.map((r) => r.agent).sort()).toEqual(['claude', 'codex', 'local']);
+    const l = recs.find((r) => r.agent === 'local')!;
+    expect(l.model).toBe('supercoder-gpt-oss-20b:latest');
+    expect(l.totals.input).toBeGreaterThan(0);
+    expect(idx.unpricedModels(project)).not.toContain('supercoder-gpt-oss-20b:latest');
+    const row = idx.totalsByAgent(project).find((r) => r.agent === 'local')!;
+    expect(row.sessions).toBe(1);
   });
 
   it('records per session with the right agent, project, turns and model', async () => {

@@ -1,6 +1,6 @@
 import type { TurnEvent } from '../metrics/types.js';
 
-export type AgentId = 'claude' | 'codex';
+export type AgentId = 'claude' | 'codex' | 'local';
 export type LoginStatus = 'logged-in' | 'logged-out' | 'unknown';
 
 export interface DetectResult {

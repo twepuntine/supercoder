@@ -19,6 +19,13 @@ describe('hub lock', () => {
     expect(lockFile('/locks', '/a/b').startsWith('/locks/')).toBe(true);
   });
 
+  it('a lock held by the local agent is read back', () => {
+    const locks = tmp();
+    const dir = tmp();
+    acquireHubLock(locks, dir, 'local', { pid: 4242, now: new Date(T0) });
+    expect(readHubLock(locks, dir, probe({ 4242: T0 - 60_000 }))?.agent).toBe('local');
+  });
+
   it('acquire writes the lock, read returns it while the pid is alive, release removes it', () => {
     const locks = tmp();
     const dir = tmp();

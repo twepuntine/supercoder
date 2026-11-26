@@ -212,3 +212,12 @@ Measured on this Mac (M5 Max, 128 GB, Ollama 0.40.5, Codex CLI 0.167.0) with `gp
 - **32K context does not work.** With the shared Codex home the prompt alone is 30–60K tokens (plugins and connectors), the tool definitions are cut off, and the model claims edits it never made. At 64K the same task succeeds. `gpt-oss:20b` therefore runs at 64K; it uses 13 GB at that size.
 - **Inherited `model_reasoning_effort`** did not break the local model.
 - **Connections:** with the shared `~/.codex`, the `codex` process held six TLS connections to `chatgpt.com` for the whole local session, with analytics, feedback and the update check switched off. With a clean, logged-out Codex home it held one connection, to `127.0.0.1:11434`, and the same task used 10.5K tokens instead of 131K.
+
+## Decision changed after verification (2026-11-26)
+
+Shown the connection result above, the user chose a **separate Codex home** for local sessions, replacing "Shared Codex home" in *The local agent*:
+
+- Local sessions run with `CODEX_HOME=~/.config/supercoder/codex-local` (logged out, no plugins, no MCP servers, no global instructions). Regular Codex and `~/.codex` are untouched.
+- Local rollouts are written under that home's `sessions/`, so they can never be confused with Codex's own; the shared-directory attribution rules in *Telling local sessions from Codex sessions* no longer apply.
+- The sentence shown after setup and in the README becomes: "Local sessions use their own Codex settings: your Codex plugins, MCP servers and global instructions are not available in them."
+- The privacy proof is the plain one: during a local session the `codex` process holds connections to `127.0.0.1` only.

@@ -16,6 +16,7 @@ const sep = (label?: string): MenuItem => (label === undefined ? { kind: 'sep' }
 export const INSTALL_HINTS: Record<AgentId, string> = {
   claude: 'npm i -g @anthropic-ai/claude-code',
   codex: 'npm i -g @openai/codex',
+  local: 'choose "Set up local model…"',
 };
 
 /** Project menu: the current folder first when it looks like a project, then recents, then the actions. */
@@ -106,7 +107,7 @@ export function pruneRecent(path: string, recent: string[], exists: (dir: string
   return kept;
 }
 
-const DISPLAY_NAMES: Record<AgentId, string> = { claude: 'Claude Code', codex: 'Codex CLI' };
+const DISPLAY_NAMES: Record<AgentId, string> = { claude: 'Claude Code', codex: 'Codex CLI', local: 'Local model' };
 
 function ago(ms: number): string {
   const h = Math.floor(ms / 3_600_000);

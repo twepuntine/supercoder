@@ -22,7 +22,7 @@ export interface ProcessProbe {
 /** A pid is considered reused when its process started this much later than the record says. */
 export const PID_REUSE_TOLERANCE_MS = 10_000;
 
-const AGENT_IDS: ReadonlySet<string> = new Set<AgentId>(['claude', 'codex']);
+const AGENT_IDS: ReadonlySet<string> = new Set<AgentId>(['claude', 'codex', 'local']);
 
 export function lockFile(locksDir: string, dir: string): string {
   return join(locksDir, projectKey(dir).replace(/[^a-zA-Z0-9]/g, '-') + '.json');
