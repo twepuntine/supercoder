@@ -199,7 +199,9 @@ describe('preflightLocal', () => {
   function pre(over: Partial<Parameters<typeof preflightLocal>[0]> = {}) {
     let stops = 0;
     let ensured = 0;
+    let homes = 0;
     const d: Parameters<typeof preflightLocal>[0] = {
+      prepareHome: () => void homes++,
       remoteHost: null,
       state,
       catalog,
@@ -211,7 +213,7 @@ describe('preflightLocal', () => {
       extraArgs: [],
       ...over,
     };
-    return { d, stops: () => stops, ensured: () => ensured };
+    return { d, stops: () => stops, ensured: () => ensured, homes: () => homes };
   }
 
   it('passes when the model is there, handing back the server to stop later', async () => {
@@ -222,12 +224,18 @@ describe('preflightLocal', () => {
     if (r.ok) r.server.stop();
     expect(p.stops()).toBe(1);
   });
+  it('creates the local Codex home before a launch, because Codex refuses a home that does not exist', async () => {
+    const p = pre();
+    expect((await preflightLocal(p.d)).ok).toBe(true);
+    expect(p.homes()).toBe(1);
+  });
   it('refuses a remote Ollama host before touching anything', async () => {
     const p = pre({ remoteHost: '192.168.1.5:11434' });
     const r = await preflightLocal(p.d);
     expect(r).toMatchObject({ ok: false });
     if (!r.ok) expect(r.notice).toContain('192.168.1.5:11434');
     expect(p.ensured()).toBe(0);
+    expect(p.homes()).toBe(0);
   });
   it('points at setup when nothing was set up', async () => {
     const r = await preflightLocal(pre({ state: null }).d);

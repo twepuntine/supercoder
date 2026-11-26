@@ -221,3 +221,15 @@ Shown the connection result above, the user chose a **separate Codex home** for 
 - Local rollouts are written under that home's `sessions/`, so they can never be confused with Codex's own; the shared-directory attribution rules in *Telling local sessions from Codex sessions* no longer apply.
 - The sentence shown after setup and in the README becomes: "Local sessions use their own Codex settings: your Codex plugins, MCP servers and global instructions are not available in them."
 - The privacy proof is the plain one: during a local session the `codex` process holds connections to `127.0.0.1` only.
+
+## Real-machine verification (2026-11-26, built 0.3.0, driven through a pseudo-terminal)
+
+- **Blocked path:** with memory faked to 8 GB the setup page shows `✗ Memory 8 GB (need 16 GB)`, the "nothing was installed" sentence and a single **Back to the menu** choice; nothing ran and no state was written. `--check-local` exits 1.
+- **Setup:** with Ollama stopped and `gpt-oss:20b` on disk, setup started Ollama, built `supercoder-gpt-oss-20b`, passed the smoke test, wrote `local.json`; the row read `Local model gpt-oss:20b ● ready (offline)`; Ollama was not running afterwards.
+- **Session:** the hub launched Codex on the local model; it created `hello.txt`. Meter: `local · gpt-oss:20b │ ctx 4.5k 7% │ in 4.5k out 169 │ ~$0.00`. History lists one `local` row at `~$0.00`. Ollama was not running after the hub exited.
+- **Connections:** the hub-launched `codex` process held loopback connections only.
+- **Resume:** `resume <session id>` after the local flags reopens the session.
+- **Pre-existing server:** a server started by hand is reported `startedByHub: false` and is still running after `stop()`.
+- **Remote host:** `OLLAMA_HOST=192.168.1.5:11434` → refused, nothing started.
+- **Found and fixed:** Codex exits at once when `CODEX_HOME` names a folder that does not exist; the pre-launch check now creates it.
+- **Not run:** the Wi-Fi-off test (it would have cut this session's own connection); a normal Codex session beside a local one (it would spend the user's OpenAI quota; the two write to different folders); `qwen3-coder:30b` and `gpt-oss:120b` were not downloaded or tried.

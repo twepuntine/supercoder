@@ -110,6 +110,8 @@ export async function preflightLocal(d: {
   ensureServer(): Promise<ServerHandle>;
   listTags(): Promise<string[] | null>;
   extraArgs: string[];
+  /** Create the local Codex home; Codex exits at once when CODEX_HOME names a folder that does not exist. */
+  prepareHome(): void;
 }): Promise<{ ok: true; server: Extract<ServerHandle, { ok: true }> } | { ok: false; notice: string }> {
   if (d.remoteHost) return { ok: false, notice: `Ollama is set to a remote host (OLLAMA_HOST=${d.remoteHost}); a local session must stay on this machine` };
   const model = d.state ? findModel(d.catalog, d.state.model) : null;
@@ -123,5 +125,6 @@ export async function preflightLocal(d: {
     server.stop();
     return { ok: false, notice: `${model.tag} is no longer in Ollama; choose "Change local model…" to set it up again` };
   }
+  d.prepareHome();
   return { ok: true, server };
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { confirm, select } from '@inquirer/prompts';
 import chalk from 'chalk';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -10,7 +11,7 @@ import { defaultExec } from './agents/exec.js';
 import { localAdapter } from './agents/local.js';
 import type { AgentAdapter, AgentId } from './agents/types.js';
 import { helpText, parseCli } from './cliArgs.js';
-import { claudeSessionsDir, codexSessionsDir, configDir, loadConfig, localSessionsDir, paths, type Config } from './config.js';
+import { claudeSessionsDir, codexSessionsDir, configDir, loadConfig, localCodexHome, localSessionsDir, paths, type Config } from './config.js';
 import { addPriceFlow } from './hub/addPrice.js';
 import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
 import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
@@ -388,6 +389,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
         ensureServer: () => ensureServer(ollama),
         listTags: () => listTags(ollama),
         extraArgs: [...hub.config.extraArgs.local, ...hub.agentArgs],
+        prepareHome: () => mkdirSync(localCodexHome(), { recursive: true }),
       });
       if (!pre.ok) {
         hub.notice = chalk.red(` ${pre.notice}`);
