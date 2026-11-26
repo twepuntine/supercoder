@@ -18,7 +18,8 @@ import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
 import { AgentDetector } from './hub/detect.js';
 import { busyMenuChoices, busyWarning, nextMenuChoices, pruneRecent } from './hub/menus.js';
 import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
-import { composePage, ENTER_ALT, LEAVE_ALT } from './hub/screen.js';
+import { CLEAR_HOME, composeHome, composePage, ENTER_ALT, LEAVE_ALT } from './hub/screen.js';
+import { agentChips, bannerFrames, homeStrip, menuTheme } from './hub/theme.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
 import { loadCatalog } from './local/catalog.js';
@@ -27,7 +28,8 @@ import { checkHost, renderChecks } from './local/hostCheck.js';
 import { ensureServer, listTags, realOllamaDeps, remoteHost, smokeTest } from './local/ollama.js';
 import { BLOCKED_TEXT, preflightLocal, runSetup, setupResultLine, type SetupDeps } from './local/setup.js';
 import { readLocalState, writeLocalState } from './local/state.js';
-import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
+import { displayName, loadPricingInfo, type PricingTable } from './metrics/pricing.js';
+import { fmtCost } from './pty/statusLine.js';
 import { readFirstLine } from './metrics/tailer.js';
 import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
@@ -87,6 +89,39 @@ class Hub {
     write(composePage({ version: VERSION, project, cols: cols(), ascii: this.ascii }, sections));
   }
 
+  private revealed = false;
+
+  /** The opening page: wordmark, where you left off, and the state of each agent. The wordmark is revealed once per run. */
+  async home(): Promise<void> {
+    const o = { version: VERSION, project: null, cols: cols(), ascii: this.ascii };
+    const detecting = this.detector.states();
+    if (!this.revealed && process.stdout.isTTY && !process.env.SUPERCODER_NO_MOTION) {
+      for (const frame of bannerFrames(o)) {
+        write(CLEAR_HOME + '\n' + frame + '\n');
+        await new Promise((r) => setTimeout(r, 35));
+      }
+    }
+    this.revealed = true;
+    const now = new Date();
+    const ov = this.index.overview(now);
+    const cost = (c: { usd: number | null; partial: boolean }) => fmtCost(c.usd, { partial: c.partial });
+    const strip = homeStrip({
+      last: ov.last
+        ? {
+            project: basename(ov.last.projectDir),
+            agent: ov.last.agent,
+            model: displayName(this.pricing, ov.last.model),
+            agoMs: now.getTime() - Date.parse(ov.last.endedAt ?? ov.last.startedAt ?? now.toISOString()),
+          }
+        : null,
+      todaySessions: ov.todaySessions,
+      today: cost(ov.today),
+      week: cost(ov.week),
+      ascii: this.ascii,
+    });
+    write(composeHome(o, [strip, agentChips(await detecting, this.ascii)]));
+  }
+
   ropts(): RenderOpts {
     return { ascii: this.ascii, cols: cols(), pricing: this.pricing, asOf: this.asOf, now: new Date() };
   }
@@ -139,7 +174,7 @@ class Hub {
     const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), localSessionsDir: localSessionsDir(), probe: realProbe, nowMs: now, exclude: new Set([...this.ranFiles, ...this.index.hubFiles()]) });
     if (busy.length === 0) return true;
     this.page(dir, busyWarning(busy, { nowMs: now, ascii: this.ascii }));
-    const choice = await select({ message: 'Launch anyway?', choices: toInquirerChoices(busyMenuChoices()) });
+    const choice = await select({ message: 'Launch anyway?', choices: toInquirerChoices(busyMenuChoices()), theme: menuTheme(this.ascii) });
     return choice === 'launch';
   }
 
@@ -191,11 +226,12 @@ function realSetupDeps(hub: Hub, dir: string): SetupDeps {
           })),
           { name: 'Back', value: '' },
         ],
+        theme: menuTheme(hub.ascii),
       });
       return models.find((m) => m.model.tag === answer)?.model ?? null;
     },
     back: async () => {
-      await select({ message: 'Nothing to do here', choices: [{ name: 'Back to the menu', value: 'back' }] });
+      await select({ message: 'Nothing to do here', choices: [{ name: 'Back to the menu', value: 'back' }], theme: menuTheme(hub.ascii) });
     },
     confirm: (message) => confirm({ message, default: false }),
     run: async (cmd, args) => {
@@ -265,7 +301,7 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   for (;;) {
     if (!dir) {
       const recent = pruneRecent(paths().projects, loadRecent(paths().projects), isDir);
-      hub.page(null, chalk.dim(' one terminal for Codex CLI, Claude Code and a local model, with the meter running'));
+      await hub.home();
       const picked = await pickProject({
         recent,
         cwd: projectKey(process.cwd()),
@@ -434,6 +470,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
         message: 'Next',
         choices: toInquirerChoices(nextMenuChoices({ agent: me, others, canResume: canResumeArgs !== null, hasHistory: true })),
         pageSize: 10,
+        theme: menuTheme(hub.ascii),
       });
       if (next === 'quit') return 'quit';
       if (next === 'project') return 'project';

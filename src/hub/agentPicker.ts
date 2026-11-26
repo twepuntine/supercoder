@@ -2,6 +2,7 @@ import { select, Separator } from '@inquirer/prompts';
 import chalk from 'chalk';
 import type { AgentId, DetectResult, LoginStatus } from '../agents/types.js';
 import { agentMenuChoices, type MenuItem } from './menus.js';
+import { menuTheme } from './theme.js';
 
 export interface AgentState {
   id: AgentId;
@@ -36,7 +37,7 @@ export async function pickAgent(
 ): Promise<AgentChoice> {
   const { items, banner } = agentMenuChoices({ states, ...opts });
   if (banner) process.stdout.write(banner + '\n');
-  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 14 });
+  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 14, theme: menuTheme(opts.ascii) });
   return toAgentChoice(answer, states);
 }
 

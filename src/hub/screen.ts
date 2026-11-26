@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { accent, banner } from './theme.js';
 
 /** Switch to the alternate screen buffer and clear it; the user's shell scrollback is untouched. */
 export const ENTER_ALT = '\x1b[?1049h\x1b[H\x1b[2J';
@@ -23,13 +24,26 @@ export function header(o: HeaderOpts): string {
   const left = ` supercoder ${o.version}`;
   const right = o.project ? truncateLeft(o.project, Math.max(8, o.cols - left.length - 3)) + ' ' : '';
   const gap = Math.max(1, o.cols - left.length - right.length);
-  const line = chalk.bold(left) + ' '.repeat(gap) + chalk.dim(right);
-  const rule = (o.ascii ? '-' : '─').repeat(o.cols);
-  return `${line}\n${chalk.dim(rule)}`;
+  const line = ' ' + chalk.bold(accent('supercoder')) + chalk.dim(` ${o.version}`) + ' '.repeat(gap) + chalk.dim(right);
+  // The rule picks up the accent under the name, then fades to dim.
+  const ch = o.ascii ? '-' : '─';
+  const lit = Math.min(o.cols, left.length);
+  return `${line}\n${accent(ch.repeat(lit))}${chalk.dim(ch.repeat(o.cols - lit))}`;
 }
 
 /** A full page: clear, header, blank line, non-empty sections separated by blank lines, trailing newline. */
 export function composePage(o: HeaderOpts, sections: string[]): string {
   const body = sections.filter((s) => s.trim().length > 0);
   return CLEAR_HOME + header(o) + '\n\n' + body.join('\n\n') + '\n';
+}
+
+export const TAGLINE = ' one terminal for Codex CLI, Claude Code and a local model';
+
+/** The opening page: wordmark, tagline with the version, then the sections. Falls back to the plain header where the wordmark cannot be drawn. */
+export function composeHome(o: HeaderOpts, sections: string[]): string {
+  const mark = banner({ cols: o.cols, ascii: o.ascii });
+  if (!mark) return composePage(o, [chalk.dim(TAGLINE), ...sections]);
+  const body = sections.filter((s) => s.trim().length > 0);
+  const dot = '·';
+  return CLEAR_HOME + '\n' + mark + '\n' + chalk.dim(`${TAGLINE} ${dot} v${o.version}`) + '\n\n' + body.join('\n\n') + '\n\n';
 }

@@ -120,6 +120,20 @@ describe('SessionIndex', () => {
     expect(row.sessions).toBe(1);
   });
 
+  it('overview spans every project the hub has indexed: the latest session, today and the week', async () => {
+    const { idx } = make();
+    expect(idx.overview(new Date('2026-11-07T20:00:00Z')).last).toBeNull();
+    await idx.refresh(project);
+    const o = idx.overview(new Date('2026-11-07T20:00:00Z'));
+    const newest = idx.recentSessions(project, 1)[0]!;
+    expect(o.last?.file).toBe(newest.file);
+    expect(o.todaySessions).toBe(2);
+    expect(o.week.usd).not.toBeNull();
+    const later = idx.overview(new Date('2026-12-25T20:00:00Z'));
+    expect(later.todaySessions).toBe(0);
+    expect(later.last?.file).toBe(newest.file);
+  });
+
   it('records per session with the right agent, project, turns and model', async () => {
     const { idx } = make();
     await idx.refresh(project);
