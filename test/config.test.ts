@@ -58,7 +58,7 @@ describe('loadConfig', () => {
     expect(warning).toBeNull();
     expect(config).toEqual({ ...defaultConfig(), defaultParent: join(homedir(), 'Projects') });
     expect(defaultConfig()).toEqual({
-      defaultParent: '~/Projects', extraArgs: { claude: [], codex: [] }, budgetUsd: null, bell: true,
+      defaultParent: '~/Projects', extraArgs: { claude: [], codex: [], local: [] }, budgetUsd: null, bell: true,
       longTurnSeconds: 30, barStyle: 'inverse', ascii: false, detectTimeoutMs: 5000,
     });
   });
@@ -68,7 +68,7 @@ describe('loadConfig', () => {
     expect(warning).toBeNull();
     expect(config.defaultParent).toBe(join(homedir(), 'Code'));
     expect(config.budgetUsd).toBe(5);
-    expect(config.extraArgs).toEqual({ claude: ['--model', 'opus'], codex: [] });
+    expect(config.extraArgs).toEqual({ claude: ['--model', 'opus'], codex: [], local: [] });
     expect(config.barStyle).toBe('dim');
     expect(config.bell).toBe(true);
   });
@@ -81,6 +81,7 @@ describe('loadConfig', () => {
     expect(config.barStyle).toBe('inverse');
     expect(config.longTurnSeconds).toBe(30);
     expect(config.extraArgs.codex).toEqual([]);
+    expect(loadConfig(tmpFile(JSON.stringify({ extraArgs: { local: ['--sandbox', 'read-only'] } }))).config.extraArgs.local).toEqual(['--sandbox', 'read-only']);
     expect('mystery' in config).toBe(false);
   });
 

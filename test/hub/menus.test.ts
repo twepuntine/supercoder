@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentState } from '../../src/hub/agentPicker.js';
+import { toAgentChoice, type AgentState } from '../../src/hub/agentPicker.js';
 import { agentMenuChoices, nextMenuChoices, projectMenuChoices, pruneRecent, type MenuItem } from '../../src/hub/menus.js';
 
 // eslint-disable-next-line no-control-regex
@@ -86,9 +86,93 @@ describe('agentMenuChoices', () => {
   });
 });
 
+const localOff: AgentState = { id: 'local', displayName: 'Local model', detect: { installed: false }, login: 'unknown' };
+const localOn: AgentState = { id: 'local', displayName: 'Local model', detect: { installed: true, version: 'gpt-oss:20b' }, login: 'logged-in' };
+
+describe('agentMenuChoices with the local model', () => {
+  const row = (xs: MenuItem[]) => items(xs).find((x) => x.value === 'agent:local')!;
+  const action = (xs: MenuItem[]) => items(xs).find((x) => x.value === 'setup-local')!;
+
+  it('shows the local model as not set up, unselectable, with the setup action next', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex, localOff], unpriced: [], hasHistory: true, ascii: false });
+    expect(strip(row(xs).name)).toMatch(/^Local model\s+not set up$/);
+    expect(row(xs).disabled).toBe(true);
+    expect(row(xs).description).toBe('choose "Set up local model…"');
+    expect(strip(action(xs).name)).toBe('Set up local model…');
+    expect(action(xs).description).toBe('checks this machine first');
+    const n = names(xs);
+    expect(n.indexOf('Set up local model…')).toBe(n.indexOf('--') + 1);
+    expect(n.indexOf('Set up local model…')).toBeLessThan(n.indexOf('Show history (last 10 sessions)'));
+  });
+
+  it('shows a set-up local model as ready and offline, with the model name', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex, localOn], unpriced: [], hasHistory: false, ascii: false });
+    expect(strip(row(xs).name)).toMatch(/^Local model\s+gpt-oss:20b\s+● ready \(offline\)$/);
+    expect(strip(row(xs).name)).not.toContain('logged in');
+    expect(row(xs).disabled).toBeUndefined();
+    expect(strip(action(xs).name)).toBe('Change local model…');
+  });
+
+  it('disables the local model with the reason when Ollama points at another machine', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex, localOn], unpriced: [], hasHistory: false, ascii: false, localNotice: 'Ollama is set to a remote host (192.168.1.5:11434)' });
+    expect(row(xs).disabled).toBe(true);
+    expect(row(xs).description).toBe('Ollama is set to a remote host (192.168.1.5:11434)');
+  });
+
+  it('offers no setup action when the hub has no local agent', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex], unpriced: [], hasHistory: false, ascii: false });
+    expect(action(xs)).toBeUndefined();
+  });
+
+  it('the nothing-installed banner is about Claude Code and Codex only', () => {
+    const noClaude: AgentState = { id: 'claude', displayName: 'Claude Code', detect: { installed: false }, login: 'unknown' };
+    const { banner } = agentMenuChoices({ states: [noClaude, missing, localOff], unpriced: [], hasHistory: false, ascii: false });
+    expect(strip(banner!)).toContain('npm i -g @anthropic-ai/claude-code');
+    expect(strip(banner!)).toContain('npm i -g @openai/codex');
+    expect(strip(banner!)).not.toContain('Set up local model');
+    expect(agentMenuChoices({ states: [claude, missing, localOff], unpriced: [], hasHistory: false, ascii: false }).banner).toBeNull();
+  });
+
+  it('offers to resume the last local session', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex, localOn], unpriced: [], hasHistory: true, ascii: false, resumable: ['local'] });
+    expect(names(xs)).toContain('Resume last Local model session');
+  });
+});
+
+describe('toAgentChoice', () => {
+  const states = [claude, codex, localOn];
+  it('maps the setup action', () => expect(toAgentChoice('setup-local', states)).toEqual({ setupLocal: true }));
+  it('maps an agent pick, sending a logged-out agent to login', () => {
+    expect(toAgentChoice('agent:claude', states)).toEqual({ agent: 'claude' });
+    expect(toAgentChoice('agent:codex', states)).toEqual({ login: 'codex' });
+    expect(toAgentChoice('agent:local', states)).toEqual({ agent: 'local' });
+  });
+  it('maps the navigation actions', () => {
+    expect(toAgentChoice('quit', states)).toEqual({ quit: true });
+    expect(toAgentChoice('project', states)).toEqual({ changeProject: true });
+    expect(toAgentChoice('history', states)).toEqual({ history: true });
+    expect(toAgentChoice('resume:local', states)).toEqual({ resumeLast: 'local' });
+    expect(toAgentChoice('price:gpt-6', states)).toEqual({ price: 'gpt-6' });
+  });
+});
+
+describe('nextMenuChoices with three agents', () => {
+  it('offers every other installed agent', () => {
+    const xs = items(nextMenuChoices({ agent: claude, others: [codex, localOn], canResume: false, hasHistory: false }));
+    expect(xs.filter((x) => x.value.startsWith('other:')).map((x) => [strip(x.name), x.value])).toEqual([
+      ['Run this project in Codex CLI now', 'other:codex'],
+      ['Run this project in Local model now', 'other:local'],
+    ]);
+  });
+  it('leaves out an agent that is not installed or not set up', () => {
+    const xs = items(nextMenuChoices({ agent: claude, others: [missing, localOff], canResume: false, hasHistory: false }));
+    expect(xs.some((x) => x.value.startsWith('other:'))).toBe(false);
+  });
+});
+
 describe('nextMenuChoices', () => {
   it('offers resume, again, the other agent, switch, history, project, quit', () => {
-    expect(names(nextMenuChoices({ agent: claude, other: codex, canResume: true, hasHistory: true }))).toEqual([
+    expect(names(nextMenuChoices({ agent: claude, others: [codex], canResume: true, hasHistory: true }))).toEqual([
       'Resume this Claude Code session',
       'Run Claude Code again',
       'Run this project in Codex CLI now',
@@ -97,11 +181,11 @@ describe('nextMenuChoices', () => {
       'Change project',
       'Quit',
     ]);
-    const it = items(nextMenuChoices({ agent: claude, other: codex, canResume: true, hasHistory: true }));
+    const it = items(nextMenuChoices({ agent: claude, others: [codex], canResume: true, hasHistory: true }));
     expect(it.map((x) => x.value)).toEqual(['resume', 'again', 'other:codex', 'switch', 'history', 'project', 'quit']);
   });
   it('drops resume and the other agent when unavailable', () => {
-    const xs = nextMenuChoices({ agent: codex, other: missing, canResume: false, hasHistory: false });
+    const xs = nextMenuChoices({ agent: codex, others: [missing], canResume: false, hasHistory: false });
     expect(names(xs)).toEqual(['Run Codex CLI again', 'Switch agent', 'Change project', 'Quit']);
   });
 });

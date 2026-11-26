@@ -1,4 +1,4 @@
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentId } from '../agents/types.js';
 import { writeFileAtomic } from './atomicWrite.js';
@@ -22,7 +22,7 @@ export interface ProcessProbe {
 /** A pid is considered reused when its process started this much later than the record says. */
 export const PID_REUSE_TOLERANCE_MS = 10_000;
 
-const AGENT_IDS: ReadonlySet<string> = new Set<AgentId>(['claude', 'codex']);
+const AGENT_IDS: ReadonlySet<string> = new Set<AgentId>(['claude', 'codex', 'local']);
 
 export function lockFile(locksDir: string, dir: string): string {
   return join(locksDir, projectKey(dir).replace(/[^a-zA-Z0-9]/g, '-') + '.json');
@@ -54,6 +54,26 @@ export function readHubLock(locksDir: string, dir: string, probe: ProcessProbe):
     return null;
   }
   return lock;
+}
+
+/** Live locks held by other supercoder processes running `agent`, in any folder. Read-only: stale files are skipped, not removed. */
+export function otherLiveLocks(locksDir: string, agent: AgentId, probe: ProcessProbe, selfPid: number = process.pid): HubLock[] {
+  let names: string[];
+  try {
+    names = readdirSync(locksDir);
+  } catch {
+    return [];
+  }
+  const out: HubLock[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const lock = parseLock(join(locksDir, name));
+    if (!lock || lock.agent !== agent || lock.pid === selfPid || !probe.alive(lock.pid)) continue;
+    const start = probe.startMs(lock.pid);
+    if (start !== null && start > lock.startedMs + PID_REUSE_TOLERANCE_MS) continue; // pid reused
+    out.push(lock);
+  }
+  return out.sort((a, b) => a.pid - b.pid);
 }
 
 /** Record that this process is running `agent` in `dir`. Returns the release function. Best effort: never throws. */

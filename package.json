@@ -1,7 +1,7 @@
 {
   "name": "supercoder-cli",
-  "version": "0.2.1",
-  "description": "One terminal for Codex CLI and Claude Code, with a live token/cost/latency meter and per-project history",
+  "version": "0.3.0",
+  "description": "One terminal for Codex CLI, Claude Code and a local open-source model, with a live token/cost/latency meter and per-project history",
   "directories": {
     "doc": "docs"
   },
@@ -21,7 +21,9 @@
     "tokens",
     "cost",
     "meter",
-    "agents"
+    "agents",
+    "ollama",
+    "local-llm"
   ],
   "author": "",
   "license": "ISC",
@@ -35,6 +37,7 @@
   "files": [
     "dist",
     "pricing.json",
+    "local-models.json",
     "README.md"
   ],
   "dependencies": {

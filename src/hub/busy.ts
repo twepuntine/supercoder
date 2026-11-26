@@ -83,8 +83,9 @@ function walk(dir: string, out: string[]): void {
 /**
  * Codex leaves no pid file, so the best signal is a rollout for this folder modified within `windowMs`.
  * Files in `exclude` (the sessions this hub itself just ran) are ignored. At most one entry, the newest.
+ * Local-model sessions are Codex writing into its own home, so the same rule covers them under `agent`.
  */
-export function codexRecentActivity(sessionsDir: string, dir: string, nowMs: number, windowMs: number, exclude: Set<string>): BusyAgent[] {
+export function codexRecentActivity(sessionsDir: string, dir: string, nowMs: number, windowMs: number, exclude: Set<string>, agent: AgentId = 'codex'): BusyAgent[] {
   const key = projectKey(dir);
   const files: string[] = [];
   walk(sessionsDir, files);
@@ -104,7 +105,7 @@ export function codexRecentActivity(sessionsDir: string, dir: string, nowMs: num
     if (cwd === null || projectKey(cwd) !== key) continue;
     if (newest === null || mtime > newest) newest = mtime;
   }
-  return newest === null ? [] : [{ agent: 'codex', pid: null, sinceMs: newest, source: 'codex' }];
+  return newest === null ? [] : [{ agent, pid: null, sinceMs: newest, source: 'codex' }];
 }
 
 /** A git command was interrupted in this project and left its lock behind. We only report it. */
@@ -128,6 +129,8 @@ export interface FindBusyOpts {
   locksDir: string;
   claudeSessionsDir: string;
   codexSessionsDir: string;
+  /** Rollouts of local-model sessions (their own Codex home); omitted = not checked. */
+  localSessionsDir?: string;
   probe: ProcessProbe;
   nowMs: number;
   /** How recent a Codex rollout write counts as activity. Default 2 minutes. */
@@ -148,5 +151,6 @@ export function findBusy(o: FindBusyOpts): BusyAgent[] {
   };
   add(claudeLiveSessions(o.claudeSessionsDir, o.dir, o.probe));
   add(codexRecentActivity(o.codexSessionsDir, o.dir, o.nowMs, o.windowMs ?? 120_000, o.exclude ?? new Set()));
+  if (o.localSessionsDir) add(codexRecentActivity(o.localSessionsDir, o.dir, o.nowMs, o.windowMs ?? 120_000, o.exclude ?? new Set(), 'local'));
   return out;
 }

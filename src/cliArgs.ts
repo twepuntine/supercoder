@@ -14,9 +14,12 @@ export interface CliArgs {
   help: boolean;
   version: boolean;
   ascii: boolean;
+  /** Print the local-model host check and exit. */
+  checkLocal: boolean;
 }
 
-const AGENTS: AgentId[] = ['claude', 'codex'];
+const AGENTS: AgentId[] = ['claude', 'codex', 'local'];
+const AGENT_LIST = `${AGENTS.slice(0, -1).join(', ')} or ${AGENTS.at(-1)}`;
 
 export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: true; args: CliArgs } | { ok: false; error: string } {
   const sep = argv.indexOf('--');
@@ -37,6 +40,7 @@ export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: t
         help: { type: 'boolean', short: 'h', default: false },
         version: { type: 'boolean', short: 'v', default: false },
         ascii: { type: 'boolean', default: false },
+        'check-local': { type: 'boolean', default: false },
       },
     });
   } catch (err) {
@@ -53,11 +57,12 @@ export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: t
     help: Boolean(parsed.values.help),
     version: Boolean(parsed.values.version),
     ascii: Boolean(parsed.values.ascii),
+    checkLocal: Boolean(parsed.values['check-local']),
   };
 
   if (parsed.values.agent !== undefined) {
     const a = String(parsed.values.agent);
-    if (!AGENTS.includes(a as AgentId)) return { ok: false, error: `unknown agent "${a}" (use ${AGENTS.join(' or ')})` };
+    if (!AGENTS.includes(a as AgentId)) return { ok: false, error: `unknown agent "${a}" (use ${AGENT_LIST})` };
     args.agent = a as AgentId;
   }
   if (parsed.values.export !== undefined) {
@@ -84,24 +89,26 @@ export function parseCli(argv: string[], isDir: (p: string) => boolean): { ok: t
 }
 
 export function helpText(version: string): string {
-  return `supercoder ${version} — one terminal for Codex CLI and Claude Code, with the meter running
+  return `supercoder ${version} — one terminal for Codex CLI, Claude Code and a local open-source model, with the meter running
 
 usage
   supercoder                       project menu ("This folder" first when you are inside a project)
   supercoder <dir>                 agent menu for that folder (~ works)
-  supercoder [dir] claude|codex    launch that agent there
+  supercoder [dir] claude|codex|local  launch that agent there (local = the open-source model set up from the menu)
   supercoder [dir] -- <agent args> pass everything after -- to the agent, e.g. -- --model opus
   supercoder --history [dir]       print the folder's history and exit (--json for the raw records)
   supercoder --export csv|json [dir]   session records to stdout
+  supercoder --check-local         can this machine run a local model? prints each requirement; exit 0 = yes, 1 = no (--json for the raw result)
   supercoder --help | --version
 
 options
-  --agent <claude|codex>   same as the positional agent name
+  --agent <claude|codex|local>   same as the positional agent name
   --ascii                  ASCII glyphs instead of │ · ⏱ ● ○
-  --history --json --export <fmt> --help/-h --version/-v
+  --history --json --export <fmt> --check-local --help/-h --version/-v
 
 files
   ~/.config/supercoder/config.json    defaultParent, extraArgs, budgetUsd, bell, longTurnSeconds, barStyle, ascii, detectTimeoutMs
   ~/.config/supercoder/pricing.json   price overrides per model (USD per 1M tokens)
+  ~/.config/supercoder/local.json     which local model is set up; codex-local/ is the Codex home local sessions use
 `;
 }

@@ -1,6 +1,6 @@
 # supercoder
 
-One terminal for **Codex CLI** and **Claude Code**, with the meter running.
+One terminal for **Codex CLI**, **Claude Code** and a **local open-source model**, with the meter running.
 
 `supercoder` launches the agent you pick inside the project you pick, keeps a one-row live meter on the last line of your terminal while it runs, and shows what every session in that folder cost when it exits. Numbers come from the agents' own session logs, never from the screen.
 
@@ -51,10 +51,56 @@ supercoder codex                 launch Codex here;  supercoder ~/Projects/app c
 supercoder -- --model opus       everything after -- goes to the agent
 supercoder --history [dir]       print the folder's history and exit   (--json for the raw records)
 supercoder --export csv [dir]    session records to stdout (csv or json)
+supercoder local                 launch the local open-source model here (after setup from the menu)
+supercoder --check-local         can this machine run a local model? exit 0 = yes, 1 = no  (--json for the raw result)
 supercoder --help | --version
 ```
 
 Inside the hub: folder prompts complete as you type (`~` works, **Tab** completes, a trailing `/` descends). The agent menu offers **Show history** (last 10 sessions with dates and first prompts) and **Add a price** for any model the table cannot price. After a session the **Next** menu offers **Resume this session**, **Run … again**, **Run this project in the other agent now**, Switch agent, Show history, Change project.
+
+## Local model
+
+The agent menu has a third entry, **Local model**: an open-source model that runs entirely on your machine, for working offline, keeping code private and avoiding API cost. Claude Code and Codex stay in the same menu, so you can switch back to a frontier model at any launch.
+
+Choose **Set up local model…** in the agent menu. supercoder checks the machine first and prints each requirement with a pass or fail:
+
+```
+ Local model — checking this machine
+
+  ✓ Platform   macOS on Apple Silicon
+  ✓ Memory     128 GB                  (need 16 GB)
+  ✓ Free disk  537 GB                  (need 24 GB for gpt-oss:20b)
+  ✓ Codex CLI  0.167.0
+  ✓ Ollama     0.40.5                  (not running; supercoder starts it when needed)
+```
+
+If any hard requirement fails, setup stops there and installs nothing. `supercoder --check-local` prints the same table without the menu.
+
+| Requirement | Minimum |
+|---|---|
+| Platform | Apple Silicon Mac, or Linux with an NVIDIA or AMD GPU. Intel Macs and CPU-only Linux are not supported. |
+| Memory | 16 GB (unified memory on a Mac, VRAM of one GPU on Linux) |
+| Free disk | the model's download plus 10 GB (24 GB for the smallest model) |
+| Codex CLI | installed; no login needed |
+
+| Model | Download | Needs (Mac / Linux VRAM) |
+|---|---|---|
+| `gpt-oss:20b` | 14 GB | 16 GB / 16 GB |
+| `qwen3-coder:30b` | 19 GB | 32 GB / 24 GB |
+| `gpt-oss:120b` | 65 GB | 96 GB / 80 GB |
+
+Setup then installs [Ollama](https://ollama.com) if it is missing (it shows the command and asks first), downloads the model you pick, and asks it one question to prove it works. The memory figures for the two larger models are estimates.
+
+How it runs:
+
+- A local session is Codex CLI driving the model through Ollama on `127.0.0.1`. The meter shows tokens, speed and context; cost is `$0.00`.
+- Local sessions use their own Codex settings: your Codex plugins, MCP servers and global instructions are not available in them. They run from a separate, logged-out Codex home (`~/.config/supercoder/codex-local`), so nothing from your Codex account is loaded and your `~/.codex` is never changed.
+- supercoder starts Ollama when a local session needs it and stops it afterwards. A server that was already running is left alone.
+- If `OLLAMA_HOST` points anywhere but this machine, the Local model entry refuses to launch.
+- Arguments that would change the model or provider (`-m`, `--oss`, `--profile`, `-c model…`) are refused for local sessions.
+- To switch models choose **Change local model…**. To delete a downloaded model: `ollama rm <tag>`.
+
+The Linux path is covered by unit tests only and has not been run on a real Linux host.
 
 ## What the numbers mean
 
@@ -98,7 +144,7 @@ Bundled prices live in `pricing.json` (USD per 1M tokens, matched by the longest
 
 ## Where state lives
 
-`~/.config/supercoder/`: `projects.json` (recent projects), `index.json` (cache of parsed sessions, rebuilt automatically when prices change), `config.json`, `pricing.json`. Delete the folder to start fresh. The agents' own logs under `~/.claude` and `~/.codex` are only ever read.
+`~/.config/supercoder/`: `projects.json` (recent projects), `index.json` (cache of parsed sessions, rebuilt automatically when prices change), `config.json`, `pricing.json`, `local.json` (which local model is set up) and `codex-local/` (the Codex home local sessions use). Delete the folder to start fresh. The agents' own logs under `~/.claude` and `~/.codex` are only ever read.
 
 ## Notes
 

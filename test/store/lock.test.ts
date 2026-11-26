@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { acquireHubLock, lockFile, readHubLock, type ProcessProbe } from '../../src/store/lock.js';
+import { acquireHubLock, lockFile, readHubLock, type ProcessProbe, otherLiveLocks } from '../../src/store/lock.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -17,6 +17,25 @@ describe('hub lock', () => {
     expect(lockFile('/locks', '/Users/me/Projects/app/')).toBe(lockFile('/locks', '/Users/me/Projects/app'));
     expect(lockFile('/locks', '/a/b')).not.toBe(lockFile('/locks', '/a/c'));
     expect(lockFile('/locks', '/a/b').startsWith('/locks/')).toBe(true);
+  });
+
+  it('finds other hubs running the same agent, ignoring itself, dead hubs and other agents', () => {
+    const locks = tmp();
+    acquireHubLock(locks, tmp(), 'local', { pid: 111, now: new Date(T0) }); // this hub
+    acquireHubLock(locks, tmp(), 'local', { pid: 222, now: new Date(T0) }); // another live hub
+    acquireHubLock(locks, tmp(), 'local', { pid: 333, now: new Date(T0) }); // dead
+    acquireHubLock(locks, tmp(), 'codex', { pid: 444, now: new Date(T0) }); // other agent
+    const p = probe({ 111: T0 - 1000, 222: T0 - 1000, 444: T0 - 1000 });
+    expect(otherLiveLocks(locks, 'local', p, 111).map((l) => l.pid)).toEqual([222]);
+    expect(otherLiveLocks(tmp(), 'local', p, 111)).toEqual([]);
+    expect(otherLiveLocks(join(tmp(), 'missing'), 'local', p, 111)).toEqual([]);
+  });
+
+  it('a lock held by the local agent is read back', () => {
+    const locks = tmp();
+    const dir = tmp();
+    acquireHubLock(locks, dir, 'local', { pid: 4242, now: new Date(T0) });
+    expect(readHubLock(locks, dir, probe({ 4242: T0 - 60_000 }))?.agent).toBe('local');
   });
 
   it('acquire writes the lock, read returns it while the pid is alive, release removes it', () => {

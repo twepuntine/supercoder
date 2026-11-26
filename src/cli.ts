@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-import { select } from '@inquirer/prompts';
+import { confirm, select } from '@inquirer/prompts';
 import chalk from 'chalk';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
 import { claudeAdapter } from './agents/claude.js';
 import { codexAdapter } from './agents/codex.js';
 import { defaultExec } from './agents/exec.js';
+import { localAdapter } from './agents/local.js';
 import type { AgentAdapter, AgentId } from './agents/types.js';
 import { helpText, parseCli } from './cliArgs.js';
-import { claudeSessionsDir, codexSessionsDir, loadConfig, paths, type Config } from './config.js';
+import { claudeSessionsDir, codexSessionsDir, configDir, loadConfig, localCodexHome, localSessionsDir, paths, type Config } from './config.js';
 import { addPriceFlow } from './hub/addPrice.js';
 import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
 import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
@@ -18,18 +21,25 @@ import { isDir, looksLikeProject, pickProject } from './hub/projectPicker.js';
 import { composePage, ENTER_ALT, LEAVE_ALT } from './hub/screen.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
+import { loadCatalog } from './local/catalog.js';
+import { gatherFacts, realFactDeps } from './local/facts.js';
+import { checkHost, renderChecks } from './local/hostCheck.js';
+import { ensureServer, listTags, realOllamaDeps, remoteHost, smokeTest } from './local/ollama.js';
+import { BLOCKED_TEXT, preflightLocal, runSetup, setupResultLine, type SetupDeps } from './local/setup.js';
+import { readLocalState, writeLocalState } from './local/state.js';
 import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
 import { readFirstLine } from './metrics/tailer.js';
 import { runInPty } from './pty/runner.js';
 import { runAgentSession } from './session.js';
 import { toCsv } from './store/export.js';
 import { SessionIndex } from './store/index.js';
-import { acquireHubLock } from './store/lock.js';
+import { writeFileAtomic } from './store/atomicWrite.js';
+import { acquireHubLock, otherLiveLocks } from './store/lock.js';
 import { projectKey } from './store/projectKey.js';
 import { loadRecent, pushRecent } from './store/projects.js';
 
 const VERSION: string = (createRequire(import.meta.url)('../package.json') as { version: string }).version;
-const adapters: AgentAdapter[] = [claudeAdapter, codexAdapter];
+const adapters: AgentAdapter[] = [claudeAdapter, codexAdapter, localAdapter];
 const write = (s: string) => process.stdout.write(s);
 const out = (s = '') => write(s + '\n');
 const cols = () => process.stdout.columns || 80;
@@ -46,6 +56,10 @@ class Hub {
   readonly ranFiles = new Set<string>();
   /** Releases the lock of the session currently running, if any; called on exit too. */
   releaseLock: (() => void) | null = null;
+  /** Stops the Ollama server this hub started for the running local session, if any; called on exit too. */
+  stopServer: (() => void) | null = null;
+  /** Shown once on the next agent-menu page (why a local launch did not happen, how setup ended). */
+  notice: string | null = null;
 
   constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
     const info = loadPricingInfo(paths().pricing);
@@ -122,7 +136,7 @@ class Hub {
   /** True when nothing else is working in `dir`, or the user chose to launch anyway. */
   async confirmNotBusy(dir: string): Promise<boolean> {
     const now = Date.now();
-    const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), probe: realProbe, nowMs: now, exclude: new Set([...this.ranFiles, ...this.index.hubFiles()]) });
+    const busy = findBusy({ dir, locksDir: paths().locks, claudeSessionsDir: claudeSessionsDir(), codexSessionsDir: codexSessionsDir(), localSessionsDir: localSessionsDir(), probe: realProbe, nowMs: now, exclude: new Set([...this.ranFiles, ...this.index.hubFiles()]) });
     if (busy.length === 0) return true;
     this.page(dir, busyWarning(busy, { nowMs: now, ascii: this.ascii }));
     const choice = await select({ message: 'Launch anyway?', choices: toInquirerChoices(busyMenuChoices()) });
@@ -155,6 +169,59 @@ async function nonInteractive(hub: Hub, dir: string, mode: { history: boolean; j
 
 type Flow = 'project' | 'agent' | 'quit';
 
+/** The real machine behind the setup flow: prompts, the terminal, Ollama. */
+function realSetupDeps(hub: Hub, dir: string): SetupDeps {
+  const sections: string[] = [];
+  const ollama = realOllamaDeps();
+  const redraw = () => hub.page(dir, ...sections);
+  return {
+    gather: () => gatherFacts(realFactDeps(defaultExec)),
+    catalog: loadCatalog(),
+    show: (text) => {
+      sections.push(text);
+      redraw();
+    },
+    choose: async (models) => {
+      const answer = await select({
+        message: 'This machine can run',
+        choices: [
+          ...models.map((m, i) => ({
+            name: `${m.model.tag.padEnd(18)}${m.downloaded ? 'already downloaded' : `${m.model.downloadGb} GB download`}${m.model.note ? `   ${m.model.note}` : ''}${i === 0 && models.length > 1 ? '   (recommended)' : ''}`,
+            value: m.model.tag,
+          })),
+          { name: 'Back', value: '' },
+        ],
+      });
+      return models.find((m) => m.model.tag === answer)?.model ?? null;
+    },
+    back: async () => {
+      await select({ message: 'Nothing to do here', choices: [{ name: 'Back to the menu', value: 'back' }] });
+    },
+    confirm: (message) => confirm({ message, default: false }),
+    run: async (cmd, args) => {
+      sections.push(chalk.dim(` running: ${cmd === 'sh' ? args[args.length - 1] : [cmd, ...args].join(' ')}`));
+      redraw();
+      const { exitCode } = await runInPty({ cmd, args, cwd: homedir(), meter: false }).exited;
+      return exitCode;
+    },
+    hasBrew: async () => (await defaultExec('which', ['brew'])).code === 0,
+    ensureServer: () => ensureServer(ollama),
+    writeModelfile: (text) => {
+      const file = join(configDir(), 'Modelfile');
+      writeFileAtomic(file, text);
+      return file;
+    },
+    smokeTest: (tag) => {
+      sections.push(chalk.dim(' loading the model and asking it one question…'));
+      redraw();
+      return smokeTest(ollama, tag);
+    },
+    save: (model, context) => writeLocalState(paths().local, model, new Date(), context),
+    platform: process.platform,
+    ascii: hub.ascii,
+  };
+}
+
 async function main(hubRef: { hub: Hub | null }): Promise<void> {
   const parsed = parseCli(process.argv.slice(2), isDir);
   if (!parsed.ok) {
@@ -164,6 +231,19 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   const args = parsed.args;
   if (args.help) return void write(helpText(VERSION));
   if (args.version) return void out(VERSION);
+  if (args.checkLocal) {
+    // Measures only: no prompts, nothing installed or started.
+    const result = checkHost(await gatherFacts(realFactDeps(defaultExec)), loadCatalog());
+    if (args.json) {
+      out(JSON.stringify({ checks: result.checks, eligible: result.eligible, ok: result.ok }, null, 2));
+    } else {
+      out(renderChecks(result, { ascii: args.ascii }));
+      out();
+      out(result.ok ? ` This machine can run: ${result.eligible.map((e) => e.model.tag).join(', ')}` : ` ${BLOCKED_TEXT.replace(', so nothing was installed', '')}`);
+    }
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
 
   const { config, warning } = loadConfig();
   if (warning) process.stderr.write(chalk.yellow(`supercoder: ${warning}\n`));
@@ -185,7 +265,7 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   for (;;) {
     if (!dir) {
       const recent = pruneRecent(paths().projects, loadRecent(paths().projects), isDir);
-      hub.page(null, chalk.dim(' one terminal for Codex CLI and Claude Code, with the meter running'));
+      hub.page(null, chalk.dim(' one terminal for Codex CLI, Claude Code and a local model, with the meter running'));
       const picked = await pickProject({
         recent,
         cwd: projectKey(process.cwd()),
@@ -214,6 +294,10 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
   for (;;) {
     const hasHistory = hub.index.recentSessions(dir, 1).length > 0;
     hub.farewell = hasHistory ? hub.historyBlock(dir) : null;
+    if (hub.notice) {
+      extra.push(hub.notice);
+      hub.notice = null;
+    }
     hub.page(dir, hasHistory ? hub.historyBlock(dir) : chalk.dim(' no sessions logged for this folder yet'), ...extra);
     extra = [];
     const states = await hub.states();
@@ -223,7 +307,7 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
       const st = states.find((s) => s.id === agentArg)!;
       if (!st.detect.installed) {
         const a = adapters.find((x) => x.id === agentArg)!;
-        extra = [chalk.red(` ${st.displayName} is not installed`) + chalk.dim(`  install: ${a.installHint}`)];
+        extra = [agentArg === 'local' ? chalk.red(' Local model is not set up') + chalk.dim(`  ${a.installHint}`) : chalk.red(` ${st.displayName} is not installed`) + chalk.dim(`  install: ${a.installHint}`)];
         agentArg = null;
         continue;
       }
@@ -232,7 +316,14 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
       agentArg = null;
     } else {
       const resumable = hub.resumable(dir);
-      const choice = await pickAgent(states, label, { unpriced: hub.index.unpricedModels(dir), hasHistory, ascii: hub.ascii, resumable: [...resumable.keys()] });
+      const remote = remoteHost(process.env);
+      const choice = await pickAgent(states, label, {
+        unpriced: hub.index.unpricedModels(dir),
+        hasHistory,
+        ascii: hub.ascii,
+        resumable: [...resumable.keys()],
+        localNotice: remote ? `Ollama is set to a remote host (OLLAMA_HOST=${remote})` : null,
+      });
       if ('quit' in choice) return 'quit';
       if ('changeProject' in choice) return 'project';
       if ('history' in choice) {
@@ -245,6 +336,12 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
         await hub.reloadPricing();
         hub.page(dir);
         await hub.refresh(dir);
+        continue;
+      }
+      if ('setupLocal' in choice) {
+        const outcome = await runSetup(realSetupDeps(hub, dir));
+        hub.notice = setupResultLine(outcome);
+        await hub.states(true);
         continue;
       }
       if ('resumeLast' in choice) {
@@ -281,6 +378,28 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
   for (;;) {
     const adapter = adapters.find((a) => a.id === agentId)!;
     if (!(await hub.confirmNotBusy(dir))) return 'agent';
+    if (agentId === 'local') {
+      // A local session needs the model served on this machine, and arguments that keep it there.
+      hub.page(dir, chalk.dim(' starting the local model…'));
+      const ollama = realOllamaDeps();
+      const pre = await preflightLocal({
+        remoteHost: remoteHost(process.env),
+        state: readLocalState(paths().local),
+        catalog: loadCatalog(),
+        ensureServer: () => ensureServer(ollama),
+        listTags: () => listTags(ollama),
+        extraArgs: [...hub.config.extraArgs.local, ...hub.agentArgs],
+        prepareHome: () => mkdirSync(localCodexHome(), { recursive: true }),
+      });
+      if (!pre.ok) {
+        hub.notice = chalk.red(` ${pre.notice}`);
+        return 'agent';
+      }
+      // Another supercoder may be mid-session on the server this one started; then it is left running.
+      hub.stopServer = () => {
+        if (otherLiveLocks(paths().locks, 'local', realProbe).length === 0) pre.server.stop();
+      };
+    }
     hub.page(dir); // the agent draws over this; the meter takes the last row
     hub.releaseLock = acquireHubLock(paths().locks, dir, agentId);
     let result: Awaited<ReturnType<typeof runAgentSession>>;
@@ -289,6 +408,8 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
     } finally {
       hub.releaseLock();
       hub.releaseLock = null;
+      hub.stopServer?.();
+      hub.stopServer = null;
     }
     for (const f of result.files) hub.ranFiles.add(f);
     hub.index.markViaHub(result.files);
@@ -305,13 +426,13 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
     let extra: string[] = staleGitLock(dir) ? [chalk.yellow(' .git/index.lock is present: a git command was interrupted. supercoder leaves it alone; remove it if git refuses to run.')] : [];
     const states = await hub.states();
     const me = states.find((s) => s.id === agentId)!;
-    const other = states.find((s) => s.id !== agentId) ?? null;
+    const others = states.filter((s) => s.id !== agentId);
     for (;;) {
       hub.page(dir, sessionBlock, hub.historyBlock(dir), ...extra);
       extra = [];
       const next = await select({
         message: 'Next',
-        choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: canResumeArgs !== null, hasHistory: true })),
+        choices: toInquirerChoices(nextMenuChoices({ agent: me, others, canResume: canResumeArgs !== null, hasHistory: true })),
         pageSize: 10,
       });
       if (next === 'quit') return 'quit';
@@ -339,6 +460,7 @@ function restore(): void {
   const hub = hubRef.hub;
   if (!hub) return;
   hub.releaseLock?.();
+  hub.stopServer?.();
   hub.leaveFullScreen();
   if (hub.farewell) out('\n' + hub.farewell + '\n');
 }
@@ -346,7 +468,7 @@ function restore(): void {
 main(hubRef)
   .then(() => {
     restore();
-    process.exit(0);
+    process.exit(); // keeps an exit code set along the way (--check-local)
   })
   .catch((err: unknown) => {
     restore();

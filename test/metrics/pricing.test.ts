@@ -11,6 +11,18 @@ const oneOfEach: TokenUsage = { input: 1_000_000, cacheRead: 1_000_000, cacheWri
 const tmp: string[] = [];
 afterEach(() => { for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
+describe('local models', () => {
+  it.each(['supercoder-gpt-oss-20b:latest', 'gpt-oss:20b', 'gpt-oss:120b', 'supercoder-qwen3-coder-30b:latest', 'supercoder-gpt-oss-120b'])('%s costs nothing', (model) => {
+    expect(costUsd(t, model, oneOfEach)).toBe(0);
+  });
+  it('shows context against what the hub runs the model at', () => {
+    expect(contextWindowFor(t, 'supercoder-gpt-oss-20b:latest')).toBe(65536);
+  });
+  it('shows the base tag as the name', () => {
+    expect(displayName(t, 'supercoder-gpt-oss-20b:latest')).toBe('gpt-oss:20b');
+  });
+});
+
 describe('findPrice', () => {
   it('exact match', () => expect(findPrice(t, 'claude-opus-5-5')!.input).toBe(4));
   it('longest prefix wins', () => expect(findPrice(t, 'claude-opus-5-5-20260401')!.input).toBe(4));
