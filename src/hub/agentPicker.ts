@@ -16,6 +16,7 @@ export type AgentChoice =
   | { history: true }
   | { resumeLast: AgentId }
   | { price: string }
+  | { setupLocal: true }
   | { changeProject: true }
   | { quit: true };
 
@@ -31,12 +32,18 @@ export function toInquirerChoices(items: MenuItem[]): (Separator | { name: strin
 export async function pickAgent(
   states: AgentState[],
   projectLabel: string,
-  opts: { unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[] } = { unpriced: [], hasHistory: false, ascii: false },
+  opts: { unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[]; localNotice?: string | null } = { unpriced: [], hasHistory: false, ascii: false },
 ): Promise<AgentChoice> {
   const { items, banner } = agentMenuChoices({ states, ...opts });
   if (banner) process.stdout.write(banner + '\n');
-  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 12 });
+  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 14 });
+  return toAgentChoice(answer, states);
+}
+
+/** A menu value → what the hub should do. */
+export function toAgentChoice(answer: string, states: AgentState[]): AgentChoice {
   if (answer === 'quit') return { quit: true };
+  if (answer === 'setup-local') return { setupLocal: true };
   if (answer === 'project') return { changeProject: true };
   if (answer === 'history') return { history: true };
   if (answer.startsWith('resume:')) return { resumeLast: answer.slice('resume:'.length) as AgentId };

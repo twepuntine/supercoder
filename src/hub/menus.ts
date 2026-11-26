@@ -51,12 +51,22 @@ function loginLabel(s: AgentState, ascii: boolean): string {
 }
 
 /** Agent menu: installed/login state per agent, then history, price and navigation actions. */
-export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[] }): { items: MenuItem[]; banner: string | null } {
+export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; hasHistory: boolean; ascii: boolean; resumable?: AgentId[]; localNotice?: string | null }): { items: MenuItem[]; banner: string | null } {
   const g = glyphs(i.ascii);
   const out: MenuItem[] = [];
   const nameCol = Math.max(12, ...i.states.map((s) => s.displayName.length + 1));
   for (const s of i.states) {
     const name = s.displayName.padEnd(nameCol);
+    if (s.id === 'local') {
+      // The local model has no login and is "set up" rather than installed.
+      if (!s.detect.installed) {
+        out.push(item(`${name}${chalk.dim('not set up')}`, 'agent:local', { disabled: true, description: INSTALL_HINTS.local }));
+      } else {
+        const ready = `${name}${chalk.dim(`${s.detect.version ?? ''}   `)}${chalk.green(`${g.on} ready (offline)`)}`;
+        out.push(i.localNotice ? item(ready, 'agent:local', { disabled: true, description: i.localNotice }) : item(ready, 'agent:local'));
+      }
+      continue;
+    }
     if (!s.detect.installed) {
       out.push(item(`${name}${chalk.red(`${g.bad} not installed`)}`, `agent:${s.id}`, { disabled: true, description: INSTALL_HINTS[s.id] }));
       continue;
@@ -66,6 +76,8 @@ export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; 
     out.push(item(`${name}${chalk.dim(version)}${loginLabel(s, i.ascii)}`, `agent:${s.id}`, description ? { description } : {}));
   }
   out.push(sep());
+  const local = i.states.find((s) => s.id === 'local');
+  if (local) out.push(item(local.detect.installed ? 'Change local model…' : 'Set up local model…', 'setup-local', { description: 'checks this machine first' }));
   for (const id of i.resumable ?? []) {
     const s = i.states.find((x) => x.id === id);
     if (s?.detect.installed) out.push(item(`Resume last ${s.displayName} session`, `resume:${id}`));
@@ -74,19 +86,21 @@ export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; 
   for (const m of i.unpriced) out.push(item(`Add a price for ${m}`, `price:${m}`, { description: 'writes ~/.config/supercoder/pricing.json' }));
   out.push(item('Change project', 'project'));
   out.push(item('Quit', 'quit'));
-  const none = i.states.every((s) => !s.detect.installed);
+  // The local model is set up from this menu, so only the two installable agents count here.
+  const installable = i.states.filter((s) => s.id !== 'local');
+  const none = installable.every((s) => !s.detect.installed);
   const banner = none
-    ? chalk.yellow(` neither agent is installed — ${i.states.map((s) => INSTALL_HINTS[s.id]).join('  or  ')}`)
+    ? chalk.yellow(` neither agent is installed — ${installable.map((s) => INSTALL_HINTS[s.id]).join('  or  ')}`)
     : null;
   return { items: out, banner };
 }
 
 /** Menu after a session ends. */
-export function nextMenuChoices(i: { agent: AgentState; other: AgentState | null; canResume: boolean; hasHistory: boolean }): MenuItem[] {
+export function nextMenuChoices(i: { agent: AgentState; others: AgentState[]; canResume: boolean; hasHistory: boolean }): MenuItem[] {
   const out: MenuItem[] = [];
   if (i.canResume) out.push(item(`Resume this ${i.agent.displayName} session`, 'resume'));
   out.push(item(`Run ${i.agent.displayName} again`, 'again'));
-  if (i.other && i.other.detect.installed) out.push(item(`Run this project in ${i.other.displayName} now`, `other:${i.other.id}`));
+  for (const o of i.others) if (o.detect.installed) out.push(item(`Run this project in ${o.displayName} now`, `other:${o.id}`));
   out.push(item('Switch agent', 'switch'));
   if (i.hasHistory) out.push(item('Show history (last 10 sessions)', 'history'));
   out.push(item('Change project', 'project'));

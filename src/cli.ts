@@ -247,6 +247,7 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
         await hub.refresh(dir);
         continue;
       }
+      if ('setupLocal' in choice) continue; // the setup flow is wired in the next commit
       if ('resumeLast' in choice) {
         const result = await sessionLoop(hub, dir, choice.resumeLast, resumable.get(choice.resumeLast) ?? null);
         if (result !== 'agent') return result;
@@ -305,13 +306,13 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
     let extra: string[] = staleGitLock(dir) ? [chalk.yellow(' .git/index.lock is present: a git command was interrupted. supercoder leaves it alone; remove it if git refuses to run.')] : [];
     const states = await hub.states();
     const me = states.find((s) => s.id === agentId)!;
-    const other = states.find((s) => s.id !== agentId) ?? null;
+    const others = states.filter((s) => s.id !== agentId);
     for (;;) {
       hub.page(dir, sessionBlock, hub.historyBlock(dir), ...extra);
       extra = [];
       const next = await select({
         message: 'Next',
-        choices: toInquirerChoices(nextMenuChoices({ agent: me, other, canResume: canResumeArgs !== null, hasHistory: true })),
+        choices: toInquirerChoices(nextMenuChoices({ agent: me, others, canResume: canResumeArgs !== null, hasHistory: true })),
         pageSize: 10,
       });
       if (next === 'quit') return 'quit';
