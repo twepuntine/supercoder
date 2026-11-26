@@ -34,7 +34,7 @@ import { runAgentSession } from './session.js';
 import { toCsv } from './store/export.js';
 import { SessionIndex } from './store/index.js';
 import { writeFileAtomic } from './store/atomicWrite.js';
-import { acquireHubLock } from './store/lock.js';
+import { acquireHubLock, otherLiveLocks } from './store/lock.js';
 import { projectKey } from './store/projectKey.js';
 import { loadRecent, pushRecent } from './store/projects.js';
 
@@ -216,7 +216,7 @@ function realSetupDeps(hub: Hub, dir: string): SetupDeps {
       redraw();
       return smokeTest(ollama, tag);
     },
-    save: (model) => writeLocalState(paths().local, model, new Date()),
+    save: (model, context) => writeLocalState(paths().local, model, new Date(), context),
     platform: process.platform,
     ascii: hub.ascii,
   };
@@ -395,7 +395,10 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
         hub.notice = chalk.red(` ${pre.notice}`);
         return 'agent';
       }
-      hub.stopServer = pre.server.stop;
+      // Another supercoder may be mid-session on the server this one started; then it is left running.
+      hub.stopServer = () => {
+        if (otherLiveLocks(paths().locks, 'local', realProbe).length === 0) pre.server.stop();
+      };
     }
     hub.page(dir); // the agent draws over this; the meter takes the last row
     hub.releaseLock = acquireHubLock(paths().locks, dir, agentId);

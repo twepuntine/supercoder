@@ -57,6 +57,14 @@ export function sanitizedEnv(extra?: Record<string, string>): Record<string, str
   return { ...env, ...extra };
 }
 
+/**
+ * node-pty reports a child killed by a signal as exit code 0 plus a signal number. Callers that
+ * act on the code (setup) must see that as a failure, so it is folded in shell style: 128 + signal.
+ */
+export function exitCodeOf(e: { exitCode: number; signal?: number }): number {
+  return e.signal ? 128 + e.signal : e.exitCode;
+}
+
 export function runInPty(opts: RunOptions): RunHandle {
   ensureSpawnHelperExecutable();
   const out = process.stdout;
@@ -124,7 +132,8 @@ export function runInPty(opts: RunOptions): RunHandle {
   out.on('resize', onResize);
 
   const exited = new Promise<{ exitCode: number }>((resolve) => {
-    child.onExit(({ exitCode }) => {
+    child.onExit((e) => {
+      const exitCode = exitCodeOf(e);
       done = true;
       if (paintTimer) clearTimeout(paintTimer);
       out.off('resize', onResize);

@@ -14,6 +14,13 @@ export function currentLocalModel(): LocalModel | null {
   return state ? findModel(loadCatalog(), state.model) : null;
 }
 
+/**
+ * Where Codex's --oss provider is told to connect. Codex reads these two variables (not OLLAMA_HOST),
+ * so they are pinned to this machine for every local launch; a value exported in the user's shell
+ * must not be able to send a "local" session somewhere else.
+ */
+export const LOCAL_ENDPOINT_ENV: Readonly<Record<string, string>> = { CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1', CODEX_OSS_PORT: '11434' };
+
 /** What Codex is told to run: the derived tag, spelled with ":latest" so Codex finds it instead of trying to pull it. */
 export function launchTag(m: LocalModel): string {
   return `${derivedTag(m.tag)}:latest`;
@@ -21,7 +28,17 @@ export function launchTag(m: LocalModel): string {
 
 const MODEL_FLAGS = new Set(['-m', '--model', '--oss', '--local-provider', '-p', '--profile']);
 const CONFIG_FLAGS = new Set(['-c', '--config']);
-const blockedKey = (kv: string) => /^(model|oss_provider)/.test(kv.trim());
+const blockedKey = (kv: string) => /^(model|oss_provider|profile)/.test(kv.trim());
+
+/** Split "--flag=value", "-fvalue" and "-f=value" into the flag and its attached value (null when the value is the next argument). */
+function splitFlag(a: string): { flag: string; attached: string | null } {
+  if (a.startsWith('--')) {
+    const eq = a.indexOf('=');
+    return eq > 0 ? { flag: a.slice(0, eq), attached: a.slice(eq + 1) } : { flag: a, attached: null };
+  }
+  if (/^-[A-Za-z]./.test(a)) return { flag: a.slice(0, 2), attached: a.slice(2).replace(/^=/, '') };
+  return { flag: a, attached: null };
+}
 
 /**
  * A local session must stay on the local model. Returns a one-line refusal when the user's own
@@ -30,14 +47,12 @@ const blockedKey = (kv: string) => /^(model|oss_provider)/.test(kv.trim());
 export function validateLocalArgs(args: string[]): string | null {
   const refuse = (what: string) => `Local model: "${what}" would change the model or provider, so it is not allowed here (use Codex CLI for other models)`;
   for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    const eq = a.indexOf('=');
-    const flag = a.startsWith('--') && eq > 0 ? a.slice(0, eq) : a;
+    const { flag, attached } = splitFlag(args[i]!);
     if (MODEL_FLAGS.has(flag)) return refuse(flag);
     if (CONFIG_FLAGS.has(flag)) {
-      const kv = flag === a ? (args[i + 1] ?? '') : a.slice(eq + 1);
+      const kv = attached ?? args[i + 1] ?? '';
       if (blockedKey(kv)) return refuse(`${flag} ${kv.split('=')[0]!.trim()}`);
-      if (flag === a) i++;
+      if (attached === null) i++;
     }
   }
   return null;
@@ -63,11 +78,12 @@ export const localAdapter: AgentAdapter = {
   launch(projectDir, extraArgs = []) {
     const key = projectKey(projectDir);
     const model = currentLocalModel();
-    const modelArgs = model ? ['-m', launchTag(model), '-c', 'model_provider=ollama', '-c', `model_context_window=${model.runContext}`] : [];
+    const context = readLocalState(paths().local)?.context ?? model?.runContext;
+    const modelArgs = model ? ['-m', launchTag(model), '-c', 'model_provider=ollama', '-c', `model_context_window=${context}`] : [];
     return {
       cmd: 'codex',
       args: ['--oss', '--local-provider', 'ollama', ...modelArgs, ...LOCAL_LAUNCH_FLAGS, ...extraArgs],
-      env: { CODEX_HOME: localCodexHome() },
+      env: { CODEX_HOME: localCodexHome(), ...LOCAL_ENDPOINT_ENV },
       logDir: localSessionsDir(),
       recursive: true,
       accept: (_file, firstLine) => {

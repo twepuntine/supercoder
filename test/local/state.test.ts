@@ -20,6 +20,8 @@ describe('local state', () => {
     const p = file();
     writeLocalState(p, 'gpt-oss:20b', new Date('2026-11-26T10:00:00Z'));
     expect(readLocalState(p)).toEqual({ model: 'gpt-oss:20b', setUpAt: '2026-11-26T10:00:00.000Z' });
+    writeLocalState(p, 'gpt-oss:20b', new Date('2026-11-26T10:00:00Z'), 32768);
+    expect(readLocalState(p)).toEqual({ model: 'gpt-oss:20b', setUpAt: '2026-11-26T10:00:00.000Z', context: 32768 });
   });
   it('reads a missing file as not set up', () => {
     expect(readLocalState(file())).toBeNull();

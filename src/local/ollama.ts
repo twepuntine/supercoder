@@ -95,8 +95,8 @@ export async function listTags(d: OllamaDeps): Promise<string[] | null> {
 }
 
 /** The derived tag's definition: the base model at the context the hub runs it with. */
-export function modelfile(m: LocalModel): string {
-  return `FROM ${m.tag}\nPARAMETER num_ctx ${m.runContext}\n`;
+export function modelfile(m: LocalModel, context: number): string {
+  return `FROM ${m.tag}\nPARAMETER num_ctx ${context}\n`;
 }
 
 /** Load the model and get one short answer out of it. */

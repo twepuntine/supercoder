@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { derivedTag, findModel, loadCatalog } from '../../src/local/catalog.js';
+import { contextFor, derivedTag, findModel, loadCatalog } from '../../src/local/catalog.js';
 
 describe('catalog', () => {
   it('lists the bundled models largest first', () => {
@@ -11,6 +11,13 @@ describe('catalog', () => {
   it('names the derived tag after the base tag', () => {
     expect(derivedTag('gpt-oss:20b')).toBe('supercoder-gpt-oss-20b');
     expect(derivedTag('qwen3-coder:30b')).toBe('supercoder-qwen3-coder-30b');
+  });
+  it('runs a model at 32K on a machine with little memory to spare, and at its normal context otherwise', () => {
+    const m = findModel(loadCatalog(), 'gpt-oss:20b')!;
+    expect(contextFor(m, 16)).toBe(32768);
+    expect(contextFor(m, 23.9)).toBe(32768);
+    expect(contextFor(m, 24)).toBe(65536);
+    expect(contextFor(m, 128)).toBe(65536);
   });
   it('never resolves a cloud tag', () => {
     expect(findModel(loadCatalog(), 'gpt-oss:20b-cloud')).toBeNull();

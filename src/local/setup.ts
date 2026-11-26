@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { validateLocalArgs } from '../agents/local.js';
-import { DISK_HEADROOM_GB, derivedTag, findModel, type LocalModel } from './catalog.js';
+import { DISK_HEADROOM_GB, contextFor, derivedTag, findModel, type LocalModel } from './catalog.js';
 import { checkHost, renderChecks, type EligibleModel, type HostFacts } from './hostCheck.js';
 import { installCommand, modelfile, type ServerHandle } from './ollama.js';
 import type { LocalState } from './state.js';
@@ -23,7 +23,7 @@ export interface SetupDeps {
   /** Write the Modelfile somewhere outside the project; returns its path. */
   writeModelfile(text: string): string;
   smokeTest(tag: string): Promise<{ ok: true } | { ok: false; error: string }>;
-  save(model: string): void;
+  save(model: string, context: number): void;
   platform: string;
   ascii: boolean;
 }
@@ -78,11 +78,12 @@ export async function runSetup(d: SetupDeps): Promise<SetupResult> {
       if (code !== 0) return { status: 'failed', step: 'download', error: `the download stopped (exit code ${code}); run setup again to resume it` };
     }
     const tag = derivedTag(model.tag);
-    const built = await d.run('ollama', ['create', tag, '-f', d.writeModelfile(modelfile(model))]);
+    const context = contextFor(model, result.usableMemGb);
+    const built = await d.run('ollama', ['create', tag, '-f', d.writeModelfile(modelfile(model, context))]);
     if (built !== 0) return { status: 'failed', step: 'create', error: `ollama create exited with code ${built}` };
     const test = await d.smokeTest(tag);
     if (!test.ok) return { status: 'failed', step: 'test', error: test.error };
-    d.save(model.tag);
+    d.save(model.tag, context);
     d.show(chalk.green(` ${model.tag} is ready.`) + '\n' + chalk.dim(` ${SEPARATE_HOME_TEXT}`));
     return { status: 'done', model: model.tag };
   } finally {

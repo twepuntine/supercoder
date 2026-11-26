@@ -73,7 +73,7 @@ function harness(s: Script = {}) {
       calls.push(`smokeTest(${tag})`);
       return s.smoke ?? { ok: true };
     },
-    save: (model) => void calls.push(`save(${model})`),
+    save: (model, context) => void calls.push(`save(${model}, ${context})`),
     platform: s.platform ?? 'darwin',
     ascii: false,
   };
@@ -100,10 +100,10 @@ describe('runSetup', () => {
       'ensureServer',
       'gather',
       'run(ollama pull gpt-oss:20b)',
-      'writeModelfile("FROM gpt-oss:20b\\nPARAMETER num_ctx 65536\\n")',
+      'writeModelfile("FROM gpt-oss:20b\\nPARAMETER num_ctx 32768\\n")',
       'run(ollama create supercoder-gpt-oss-20b -f /cfg/Modelfile)',
       'smokeTest(supercoder-gpt-oss-20b)',
-      'save(gpt-oss:20b)',
+      'save(gpt-oss:20b, 32768)',
     ]);
     expect(h.stops()).toBe(1);
     expect(h.shown.join('\n')).toContain('your Codex plugins, MCP servers and global instructions are not available in them');
@@ -114,7 +114,7 @@ describe('runSetup', () => {
     expect((await runSetup(h.deps)).status).toBe('done');
     expect(h.calls[1]).toBe('choose(gpt-oss:120b,qwen3-coder:30b,gpt-oss:20b)');
     expect(h.calls).toContain('run(ollama pull qwen3-coder:30b)');
-    expect(h.calls).toContain('save(qwen3-coder:30b)');
+    expect(h.calls).toContain('save(qwen3-coder:30b, 65536)');
   });
 
   it('skips the download for a model that is already on disk', async () => {

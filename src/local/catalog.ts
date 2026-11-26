@@ -17,6 +17,15 @@ export interface LocalModel {
 /** Free space kept beyond the download itself. */
 export const DISK_HEADROOM_GB = 10;
 
+/** Below this much usable memory a model runs at SMALL_CONTEXT, so the host that just meets the minimum is not pushed into swap. */
+export const SMALL_CONTEXT_BELOW_GB = 24;
+export const SMALL_CONTEXT = 32768;
+
+/** The context a model is set up with on a machine with `usableMemGb` of memory. */
+export function contextFor(m: LocalModel, usableMemGb: number): number {
+  return usableMemGb < SMALL_CONTEXT_BELOW_GB ? Math.min(SMALL_CONTEXT, m.runContext) : m.runContext;
+}
+
 // Works both from src/ (tsx) and dist/ (tsc): the file sits two levels up either way.
 const BUNDLED_URL = new URL('../../local-models.json', import.meta.url);
 

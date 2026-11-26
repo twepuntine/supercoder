@@ -96,7 +96,8 @@ describe('listTags', () => {
 
 describe('modelfile', () => {
   it('pins the base model and the run context', () => {
-    expect(modelfile(findModel(loadCatalog(), 'gpt-oss:20b')!)).toBe('FROM gpt-oss:20b\nPARAMETER num_ctx 65536\n');
+    expect(modelfile(findModel(loadCatalog(), 'gpt-oss:20b')!, 65536)).toBe('FROM gpt-oss:20b\nPARAMETER num_ctx 65536\n');
+    expect(modelfile(findModel(loadCatalog(), 'gpt-oss:20b')!, 32768)).toBe('FROM gpt-oss:20b\nPARAMETER num_ctx 32768\n');
   });
 });
 

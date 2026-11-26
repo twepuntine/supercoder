@@ -42,9 +42,14 @@ describe('localAdapter', () => {
     const spec = localAdapter.launch('/p', ['resume', 'abc']);
     expect(spec.cmd).toBe('codex');
     expect(spec.args).toEqual(['--oss', '--local-provider', 'ollama', '-m', 'supercoder-gpt-oss-20b:latest', '-c', 'model_provider=ollama', '-c', 'model_context_window=65536', ...LOCAL_LAUNCH_FLAGS, 'resume', 'abc']);
-    expect(spec.env).toEqual({ CODEX_HOME: join(cfg, 'codex-local') });
+    expect(spec.env).toEqual({ CODEX_HOME: join(cfg, 'codex-local'), CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1', CODEX_OSS_PORT: '11434' });
     expect(spec.logDir).toBe(join(cfg, 'codex-local', 'sessions'));
     expect(spec.recursive).toBe(true);
+  });
+
+  it('tells Codex the context the model was set up with', () => {
+    writeFileSync(join(cfg, 'local.json'), JSON.stringify({ model: 'gpt-oss:20b', setUpAt: '', context: 32768 }));
+    expect(localAdapter.launch('/p').args).toContain('model_context_window=32768');
   });
 
   it('switches off analytics, feedback uploads and the update check', () => {
@@ -122,6 +127,13 @@ describe('validateLocalArgs', () => {
     [['--config', 'model_providers.x.base_url="https://example.com"'], 'model_providers'],
     [['--config=model_provider=openai'], 'model_provider'],
     [['--sandbox', 'read-only', '-m', 'gpt-oss:120b-cloud'], '-m'],
+    [['-mgpt-5'], '-m'],
+    [['-m=gpt-5'], '-m'],
+    [['-pwork'], '-p'],
+    [['-cmodel_provider=openai'], 'model_provider'],
+    [['-c=model="gpt-5"'], 'model'],
+    [['-c', 'profile=work'], 'profile'],
+    [['--config', ' model_provider = "openai"'], 'model_provider'],
   ])('refuses %j', (args, named) => {
     const msg = validateLocalArgs(args as string[]);
     expect(msg).not.toBeNull();
