@@ -22,8 +22,9 @@ import { renderComparison, renderSessionBlock, renderSessions, renderWindows, ty
 import { sessionCost } from './metrics/cost.js';
 import { loadCatalog } from './local/catalog.js';
 import { gatherFacts, realFactDeps } from './local/facts.js';
+import { checkHost, renderChecks } from './local/hostCheck.js';
 import { ensureServer, listTags, realOllamaDeps, remoteHost, smokeTest } from './local/ollama.js';
-import { preflightLocal, runSetup, setupResultLine, type SetupDeps } from './local/setup.js';
+import { BLOCKED_TEXT, preflightLocal, runSetup, setupResultLine, type SetupDeps } from './local/setup.js';
 import { readLocalState, writeLocalState } from './local/state.js';
 import { loadPricingInfo, type PricingTable } from './metrics/pricing.js';
 import { readFirstLine } from './metrics/tailer.js';
@@ -229,6 +230,19 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   const args = parsed.args;
   if (args.help) return void write(helpText(VERSION));
   if (args.version) return void out(VERSION);
+  if (args.checkLocal) {
+    // Measures only: no prompts, nothing installed or started.
+    const result = checkHost(await gatherFacts(realFactDeps(defaultExec)), loadCatalog());
+    if (args.json) {
+      out(JSON.stringify({ checks: result.checks, eligible: result.eligible, ok: result.ok }, null, 2));
+    } else {
+      out(renderChecks(result, { ascii: args.ascii }));
+      out();
+      out(result.ok ? ` This machine can run: ${result.eligible.map((e) => e.model.tag).join(', ')}` : ` ${BLOCKED_TEXT.replace(', so nothing was installed', '')}`);
+    }
+    process.exitCode = result.ok ? 0 : 1;
+    return;
+  }
 
   const { config, warning } = loadConfig();
   if (warning) process.stderr.write(chalk.yellow(`supercoder: ${warning}\n`));
@@ -250,7 +264,7 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   for (;;) {
     if (!dir) {
       const recent = pruneRecent(paths().projects, loadRecent(paths().projects), isDir);
-      hub.page(null, chalk.dim(' one terminal for Codex CLI and Claude Code, with the meter running'));
+      hub.page(null, chalk.dim(' one terminal for Codex CLI, Claude Code and a local model, with the meter running'));
       const picked = await pickProject({
         recent,
         cwd: projectKey(process.cwd()),
@@ -449,7 +463,7 @@ function restore(): void {
 main(hubRef)
   .then(() => {
     restore();
-    process.exit(0);
+    process.exit(); // keeps an exit code set along the way (--check-local)
   })
   .catch((err: unknown) => {
     restore();
