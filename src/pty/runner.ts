@@ -28,6 +28,7 @@ const PAINT_THROTTLE_MS = 50;
 /**
  * npm may skip node-pty's install script, leaving the prebuilt macOS spawn helper
  * without its execute bit; node-pty then fails with "posix_spawnp failed".
+ * Only the macOS prebuilds carry a helper; on Linux there is none and this does nothing.
  */
 export function ensureSpawnHelperExecutable(): void {
   try {
