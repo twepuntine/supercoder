@@ -6,11 +6,11 @@ set -euo pipefail
 
 PLATFORM="${1:-linux/arm64}"
 ROOT="$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)"
-SRC="$(mktemp -d)"
-trap 'rm -rf "$SRC"' EXIT
-git -C "$ROOT" archive HEAD | tar -x -C "$SRC"
 
-docker run --rm --platform "$PLATFORM" -v "$SRC:/src:ro" ubuntu:24.04 bash -euo pipefail -c '
+# The tree goes in over stdin rather than a bind mount: container VMs on macOS only share some host folders.
+git -C "$ROOT" archive HEAD | docker run --rm -i --platform "$PLATFORM" ubuntu:24.04 bash -euo pipefail -c '
+mkdir /build && tar -x -C /build
+[ -f /build/package-lock.json ] || { echo "FAIL: source tree did not arrive"; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
 apt-get install -y -qq curl ca-certificates xz-utils >/dev/null 2>&1
@@ -25,7 +25,7 @@ for tool in python3 python make g++ gcc cc; do
 done
 echo "== no python or compiler on this host"
 
-cp -r /src /build && cd /build
+cd /build
 npm ci --no-audit --no-fund >/dev/null
 npm run build >/dev/null
 VERSION=$(node -p "require(\"./package.json\").version")
