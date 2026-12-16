@@ -36,7 +36,7 @@ From a clone:
 npm install && npm run build && npm link     # puts `supercoder` on your PATH
 ```
 
-`npm pack` produces the publishable tarball (`dist/`, `pricing.json`, `README.md`; ~56 kB). `prepublishOnly` runs typecheck, tests and the build. The only native dependency is `node-pty`, which ships prebuilt binaries for macOS (arm64, x64) and Windows; Linux builds it on install (needs `python3` and a C++ toolchain).
+`npm pack` produces the publishable tarball (`dist/`, `pricing.json`, `README.md`; ~87 kB). `prepublishOnly` runs typecheck, tests and the build. The only native dependency is `node-pty`, pinned to `1.2.0-beta.19`, which ships prebuilt binaries for macOS, Linux (x64 and arm64, glibc) and Windows, so a normal Linux install needs no compiler. Alpine and other musl systems still build it on install (needs `python3` and a C++ toolchain). `scripts/verify-linux.sh` repeats the Linux install check in a clean Ubuntu container.
 
 ### Windows
 
@@ -100,7 +100,7 @@ How it runs:
 - Arguments that would change the model or provider (`-m`, `--oss`, `--profile`, `-c model…`) are refused for local sessions.
 - To switch models choose **Change local model…**. To delete a downloaded model: `ollama rm <tag>`.
 
-The Linux path is covered by unit tests only and has not been run on a real Linux host.
+On Linux, install and the full test suite have been run on Ubuntu 24.04 in a container (x64 and arm64). The local-model path there (GPU detection, Ollama, the model itself) is covered by unit tests only and has not been run on a real Linux GPU host.
 
 ## What the numbers mean
 
@@ -150,4 +150,4 @@ Bundled prices live in `pricing.json` (USD per 1M tokens, matched by the longest
 
 - The bar needs 60 columns for the full form, 40 for the short form (`claude 34/110 ~$0.33`), and hides below that.
 - Codex clears the screen on resize; the bar reappears within 50 ms.
-- If `node-pty` fails with `posix_spawnp failed`, its prebuilt helper lost its execute bit during install; supercoder fixes that on first launch.
+- On macOS, if `node-pty` fails with `posix_spawnp failed`, its prebuilt helper lost its execute bit during install; supercoder fixes that on first launch.
