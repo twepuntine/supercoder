@@ -100,7 +100,7 @@ How it runs:
 - Arguments that would change the model or provider (`-m`, `--oss`, `--profile`, `-c model…`) are refused for local sessions.
 - To switch models choose **Change local model…**. To delete a downloaded model: `ollama rm <tag>`.
 
-On Linux, install and the full test suite have been run on Ubuntu 24.04 in a container (x64 and arm64). The local-model path there (GPU detection, Ollama, the model itself) is covered by unit tests only and has not been run on a real Linux GPU host.
+On Linux, install and the full test suite have been run on Ubuntu 24.04 in a container on a Mac (arm64 natively, x64 under emulation), not on a physical Linux desktop. The local-model path there (GPU detection, Ollama, the model itself) is covered by unit tests only and has not been run on a real Linux GPU host.
 
 ## What the numbers mean
 

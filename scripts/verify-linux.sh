@@ -35,6 +35,25 @@ echo "== global install as root"
 npm install -g --no-audit --no-fund "$TARBALL" >/dev/null
 [ "$(supercoder --version)" = "$VERSION" ] || { echo "FAIL: root install reports $(supercoder --version)"; exit 1; }
 
+cat > /ptycheck.cjs <<"JS"
+// Run from the installed package folder: loads its node-pty and checks a normal exit and a signal exit.
+const pty = require("node:module").createRequire(process.cwd() + "/")("node-pty");
+const run = (cmd, args) => new Promise((resolve) => {
+  let out = "";
+  const p = pty.spawn(cmd, args, { cols: 80, rows: 24 });
+  p.onData((d) => (out += d));
+  p.onExit((e) => resolve({ out, ...e }));
+});
+(async () => {
+  const echo = await run("/bin/echo", ["pty-ok"]);
+  if (echo.exitCode !== 0 || !echo.out.includes("pty-ok")) throw new Error("spawn: " + JSON.stringify(echo));
+  const killed = await run("/bin/sh", ["-c", "kill -TERM $$"]);
+  if (killed.signal !== 15) throw new Error("signal exit: " + JSON.stringify(killed));
+  console.log("   pty checks ok (spawn, signal exit)");
+})().catch((e) => { console.error("FAIL: " + e.message); process.exit(1); });
+JS
+chmod a+r /ptycheck.cjs
+
 echo "== global install as a normal user, install scripts off"
 useradd -m tester
 chmod a+r "$TARBALL"
@@ -44,16 +63,8 @@ su tester -s /bin/bash -c "
   npm install -g --ignore-scripts --no-audit --no-fund $TARBALL >/dev/null
   [ \"\$(~/.npm-global/bin/supercoder --version)\" = \"$VERSION\" ] || { echo FAIL: user install version; exit 1; }
   cd ~/.npm-global/lib/node_modules/supercoder-cli
-  node -e \"
-    const pty = require(\\\"node-pty\\\");
-    let out = \\\"\\\";
-    const p = pty.spawn(\\\"/bin/echo\\\", [\\\"pty-ok\\\"], { cols: 80, rows: 24 });
-    p.onData((d) => (out += d));
-    p.onExit(({ exitCode }) => {
-      if (exitCode !== 0 || !out.includes(\\\"pty-ok\\\")) { console.error(\\\"FAIL: pty spawn\\\", exitCode, JSON.stringify(out)); process.exit(1); }
-      console.log(\\\"   pty spawn ok\\\");
-    });
-  \"
+  node /ptycheck.cjs | tee /tmp/pty.out
+  grep -q \"pty checks ok\" /tmp/pty.out || { echo FAIL: pty checks did not finish; exit 1; }
 "
 
 echo "== test suite"
