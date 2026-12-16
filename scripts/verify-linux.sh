@@ -38,7 +38,7 @@ npm install -g --no-audit --no-fund "$TARBALL" >/dev/null
 echo "== global install as a normal user, install scripts off"
 useradd -m tester
 chmod a+r "$TARBALL"
-su tester -c "
+su tester -s /bin/bash -c "
   set -euo pipefail
   npm config set prefix ~/.npm-global
   npm install -g --ignore-scripts --no-audit --no-fund $TARBALL >/dev/null
