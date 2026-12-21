@@ -1,4 +1,4 @@
-import { sep } from 'node:path';
+import { basename, sep } from 'node:path';
 import type { AgentAdapter, ParseContext } from './agents/types.js';
 import { defaultConfig, type Config } from './config.js';
 import { decideMeter } from './meter.js';
@@ -77,6 +77,7 @@ export async function runAgentSession(
     const now = Date.now();
     const d = decideMeter({
       agent: adapter.id,
+      project: basename(projectDir) || null,
       metrics: multi.metrics(),
       pricing,
       config,

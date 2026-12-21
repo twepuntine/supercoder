@@ -5,7 +5,7 @@ One terminal for **Codex CLI**, **Claude Code** and a **local open-source model*
 `supercoder` launches the agent you pick inside the project you pick, keeps a one-row live meter on the last line of your terminal while it runs, and shows what every session in that folder cost when it exits. Numbers come from the agents' own session logs, never from the screen.
 
 ```
- claude · Fable 5.1 │ ctx 115.2k 12% │ in 34  out 110  cache 115.2k │ ~$0.33 +$0.12 │ turn 6.7s · 17 tok/s │ up 26s
+ my-project │ claude · Fable 5.1 │ ctx 115.2k 12% │ in 34  out 110  cache 115.2k │ ~$0.33 +$0.12 │ turn 6.7s · 17 tok/s │ up 26s
 ```
 
 ```

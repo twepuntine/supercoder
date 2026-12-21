@@ -17,6 +17,8 @@ export function glyphs(ascii: boolean): Glyphs {
 }
 
 export interface MeterState {
+  /** Folder name of the project the session runs in; null when unknown. */
+  project: string | null;
   agent: string;
   model: string | null;
   /** Display name for the model; falls back to the raw id. */
@@ -41,6 +43,14 @@ export interface MeterState {
 
 export const MIN_COLS = 40;
 export const FULL_COLS = 60;
+/** Longest project name the bar shows before shortening it. */
+export const PROJECT_MAX = 24;
+
+function shortProject(name: string, ascii: boolean): string {
+  if (name.length <= PROJECT_MAX) return name;
+  const tail = ascii ? '...' : '…';
+  return name.slice(0, PROJECT_MAX - tail.length) + tail;
+}
 
 export function fmtTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -101,8 +111,9 @@ export function formatStatusLine(s: MeterState, cols: number): string {
     return s.overBudget ? plain.replace(baseCost, RED(baseCost)) : plain;
   }
 
-  const build = (o: { up: boolean; tokps: boolean; ctx: boolean; cache: boolean }): { plain: string[]; cost: string } => {
+  const build = (o: { up: boolean; tokps: boolean; ctx: boolean; cache: boolean; project: boolean }): { plain: string[]; cost: string } => {
     const segs: string[] = [];
+    if (o.project && s.project) segs.push(shortProject(s.project, s.ascii));
     segs.push(s.modelName || s.model ? `${s.agent} ${g.dot} ${s.modelName ?? s.model}` : s.agent);
     if (o.ctx && s.contextTokens !== null) {
       const pct = s.contextWindow ? ` ${fmtPct(s.contextTokens / s.contextWindow)}` : '';
@@ -121,11 +132,12 @@ export function formatStatusLine(s: MeterState, cols: number): string {
   };
 
   const ladder = [
-    { up: true, tokps: true, ctx: true, cache: true },
-    { up: false, tokps: true, ctx: true, cache: true },
-    { up: false, tokps: false, ctx: true, cache: true },
-    { up: false, tokps: false, ctx: false, cache: true },
-    { up: false, tokps: false, ctx: false, cache: false },
+    { up: true, tokps: true, ctx: true, cache: true, project: true },
+    { up: false, tokps: true, ctx: true, cache: true, project: true },
+    { up: false, tokps: false, ctx: true, cache: true, project: true },
+    { up: false, tokps: false, ctx: false, cache: true, project: true },
+    { up: false, tokps: false, ctx: false, cache: false, project: true },
+    { up: false, tokps: false, ctx: false, cache: false, project: false },
   ];
 
   let segs: string[] = [];

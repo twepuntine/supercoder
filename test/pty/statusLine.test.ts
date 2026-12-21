@@ -7,6 +7,7 @@ import {
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
 
 const full: MeterState = {
+  project: 'sc-e2e',
   agent: 'claude',
   model: 'claude-fable-5-1',
   modelName: 'Fable 5.1',
@@ -61,21 +62,20 @@ describe('formatters', () => {
 });
 
 describe('formatStatusLine', () => {
-  it('keeps every segment at 120 cols and pads to exactly the width', () => {
-    const line = strip(formatStatusLine(full, 120));
-    expect(line.length).toBe(120);
-    expect(line).toContain('claude · Fable 5.1');
+  it('keeps every segment at 130 cols and pads to exactly the width', () => {
+    const line = strip(formatStatusLine(full, 130));
+    expect(line.length).toBe(130);
+    expect(line.startsWith(' sc-e2e │ claude · Fable 5.1 │ ')).toBe(true);
     expect(line).toContain('ctx 115.2k 12%');
     expect(line).toContain('in 34  out 110  cache 115.2k');
     expect(line).toContain('~$0.33 +$0.12');
     expect(line).toContain('turn 6.7s · 17 tok/s');
     expect(line).toContain('up 26s');
-    expect(line).not.toContain('sc-e2e');
   });
 
-  it('drops up, then tok/s, then ctx, then cache as the width shrinks', () => {
+  it('drops up, then tok/s, then ctx, then cache, then the project as the width shrinks', () => {
     const at = (c: number) => strip(formatStatusLine(full, c));
-    const fullLen = (' ' + ['claude · Fable 5.1', 'ctx 115.2k 12%', 'in 34  out 110  cache 115.2k', '~$0.33 +$0.12', 'turn 6.7s · 17 tok/s', 'up 26s'].join(' │ ')).length;
+    const fullLen = (' ' + ['sc-e2e', 'claude · Fable 5.1', 'ctx 115.2k 12%', 'in 34  out 110  cache 115.2k', '~$0.33 +$0.12', 'turn 6.7s · 17 tok/s', 'up 26s'].join(' │ ')).length;
     expect(at(fullLen)).toContain('up 26s');
     const l1 = at(fullLen - 1);
     expect(l1).not.toContain('up ');
@@ -88,7 +88,11 @@ describe('formatStatusLine', () => {
     expect(l3).toContain('cache');
     const l4 = at(l3.trimEnd().length - 1);
     expect(l4).not.toContain('cache');
-    expect(l4).toContain('~$0.33');
+    expect(l4).toContain('sc-e2e');
+    const l5 = at(l4.trimEnd().length - 1);
+    expect(l5).not.toContain('sc-e2e');
+    expect(l5).toContain('claude · Fable 5.1');
+    expect(l5).toContain('~$0.33');
   });
 
   it('uses the short form between 40 and 59 cols', () => {
@@ -97,6 +101,17 @@ describe('formatStatusLine', () => {
       expect(line.length).toBe(c);
       expect(line).toBe(' claude 34/110 ~$0.33'.padEnd(c));
     }
+  });
+
+  it('shortens a long project name to 24 characters', () => {
+    const line = strip(formatStatusLine({ ...full, project: 'a-very-long-project-folder-name' }, 160));
+    expect(line.startsWith(' a-very-long-project-fol… │ claude')).toBe(true);
+    const ascii = strip(formatStatusLine({ ...full, ascii: true, project: 'a-very-long-project-folder-name' }, 160));
+    expect(ascii.startsWith(' a-very-long-project-f... | claude')).toBe(true);
+  });
+
+  it('has no project segment when the project is unknown', () => {
+    expect(strip(formatStatusLine({ ...full, project: null }, 120)).startsWith(' claude · Fable 5.1 │ ')).toBe(true);
   });
 
   it('is empty below 40 cols', () => {

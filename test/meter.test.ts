@@ -23,6 +23,7 @@ function metricsFor(model: string | null, opts: { output?: number; turnMs?: numb
 function inputs(over: Partial<MeterInputs> = {}, cfg: Partial<Config> = {}): MeterInputs {
   return {
     agent: 'claude',
+    project: 'sc-e2e',
     metrics: metricsFor('claude-opus-5-5'),
     pricing,
     config: { ...defaultConfig(), ...cfg },
@@ -111,6 +112,12 @@ describe('decideMeter', () => {
     expect(d.state.contextTokens).toBe(44_100);
     expect(d.state.style).toBe('dim');
     expect(d.state.ascii).toBe(true);
+  });
+});
+
+describe('decideMeter project', () => {
+  it('passes the project name through to the bar', () => {
+    expect(decideMeter(inputs()).state.project).toBe('sc-e2e');
   });
 });
 

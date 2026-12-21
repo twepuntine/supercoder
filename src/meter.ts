@@ -9,6 +9,8 @@ export const DELTA_VISIBLE_MS = 5000;
 
 export interface MeterInputs {
   agent: AgentId;
+  /** Folder name of the project, shown first on the bar. */
+  project: string | null;
   metrics: SessionMetrics;
   pricing: PricingTable;
   config: Config;
@@ -51,6 +53,7 @@ export function decideMeter(i: MeterInputs): MeterDecision {
 
   return {
     state: {
+      project: i.project,
       agent: i.agent,
       model: m.model,
       modelName: displayName(i.pricing, m.model),
