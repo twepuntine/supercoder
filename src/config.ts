@@ -8,7 +8,7 @@ export function configDir(): string {
   return process.env.SUPERCODER_CONFIG_DIR || join(homedir(), '.config', 'supercoder');
 }
 
-export function paths(): { index: string; projects: string; pricing: string; config: string; locks: string; local: string } {
+export function paths(): { index: string; projects: string; pricing: string; config: string; locks: string; local: string; localModels: string } {
   const dir = configDir();
   return {
     index: join(dir, 'index.json'),
@@ -17,6 +17,7 @@ export function paths(): { index: string; projects: string; pricing: string; con
     config: join(dir, 'config.json'),
     locks: join(dir, 'locks'),
     local: join(dir, 'local.json'),
+    localModels: join(dir, 'local-models.json'),
   };
 }
 

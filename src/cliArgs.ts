@@ -110,5 +110,6 @@ files
   ~/.config/supercoder/config.json    defaultParent, extraArgs, budgetUsd, bell, longTurnSeconds, barStyle, ascii, detectTimeoutMs
   ~/.config/supercoder/pricing.json   price overrides per model (USD per 1M tokens)
   ~/.config/supercoder/local.json     which local model is set up; codex-local/ is the Codex home local sessions use
+  ~/.config/supercoder/local-models.json  the local model list, once "Check for new local models…" has downloaded a newer one
 `;
 }

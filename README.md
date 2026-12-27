@@ -99,6 +99,7 @@ How it runs:
 - If `OLLAMA_HOST` points anywhere but this machine, the Local model entry refuses to launch.
 - Arguments that would change the model or provider (`-m`, `--oss`, `--profile`, `-c model…`) are refused for local sessions.
 - To switch models choose **Change local model…**. To delete a downloaded model: `ollama rm <tag>`.
+- The list of models ships with supercoder. **Check for new local models…** downloads the current list from this repository (`local-models.json` on `main`) and keeps it in `~/.config/supercoder/local-models.json`, so a newly added model can be set up without upgrading. It runs only when you choose it, and it is the only time supercoder itself contacts the internet. Delete that file to go back to the shipped list.
 
 On Linux, install and the full test suite have been run on Ubuntu 24.04 in a container on a Mac (arm64 natively, x64 under emulation), not on a physical Linux desktop. The local-model path there (GPU detection, Ollama, the model itself) is covered by unit tests only and has not been run on a real Linux GPU host.
 
@@ -144,7 +145,7 @@ Bundled prices live in `pricing.json` (USD per 1M tokens, matched by the longest
 
 ## Where state lives
 
-`~/.config/supercoder/`: `projects.json` (recent projects), `index.json` (cache of parsed sessions, rebuilt automatically when prices change), `config.json`, `pricing.json`, `local.json` (which local model is set up) and `codex-local/` (the Codex home local sessions use). Delete the folder to start fresh. The agents' own logs under `~/.claude` and `~/.codex` are only ever read.
+`~/.config/supercoder/`: `projects.json` (recent projects), `index.json` (cache of parsed sessions, rebuilt automatically when prices change), `config.json`, `pricing.json`, `local.json` (which local model is set up), `local-models.json` (the model list, once you have checked for new models) and `codex-local/` (the Codex home local sessions use). Delete the folder to start fresh. The agents' own logs under `~/.claude` and `~/.codex` are only ever read.
 
 ## Notes
 

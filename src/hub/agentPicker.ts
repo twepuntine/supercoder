@@ -18,6 +18,7 @@ export type AgentChoice =
   | { resumeLast: AgentId }
   | { price: string }
   | { setupLocal: true }
+  | { updateLocal: true }
   | { changeProject: true }
   | { quit: true };
 
@@ -37,7 +38,7 @@ export async function pickAgent(
 ): Promise<AgentChoice> {
   const { items, banner } = agentMenuChoices({ states, ...opts });
   if (banner) process.stdout.write(banner + '\n');
-  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 14, theme: menuTheme(opts.ascii) });
+  const answer = await select({ message: `${projectLabel} — pick an agent`, choices: toInquirerChoices(items), pageSize: 15, theme: menuTheme(opts.ascii) });
   return toAgentChoice(answer, states);
 }
 
@@ -45,6 +46,7 @@ export async function pickAgent(
 export function toAgentChoice(answer: string, states: AgentState[]): AgentChoice {
   if (answer === 'quit') return { quit: true };
   if (answer === 'setup-local') return { setupLocal: true };
+  if (answer === 'update-local') return { updateLocal: true };
   if (answer === 'project') return { changeProject: true };
   if (answer === 'history') return { history: true };
   if (answer.startsWith('resume:')) return { resumeLast: answer.slice('resume:'.length) as AgentId };

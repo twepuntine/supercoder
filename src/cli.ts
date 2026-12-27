@@ -22,7 +22,8 @@ import { CLEAR_HOME, composeHome, composePage, ENTER_ALT, LEAVE_ALT } from './hu
 import { agentChips, bannerFrames, homeStrip, menuTheme } from './hub/theme.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
-import { loadCatalog } from './local/catalog.js';
+import { loadCatalog, loadCatalogInfo } from './local/catalog.js';
+import { checkForModels, updateResultLine } from './local/update.js';
 import { gatherFacts, realFactDeps } from './local/facts.js';
 import { checkHost, renderChecks } from './local/hostCheck.js';
 import { ensureServer, listTags, realOllamaDeps, remoteHost, smokeTest } from './local/ollama.js';
@@ -211,7 +212,7 @@ function realSetupDeps(hub: Hub, dir: string): SetupDeps {
   const redraw = () => hub.page(dir, ...sections);
   return {
     gather: () => gatherFacts(realFactDeps(defaultExec)),
-    catalog: loadCatalog(),
+    catalog: loadCatalog(paths().localModels),
     show: (text) => {
       sections.push(text);
       redraw();
@@ -269,7 +270,7 @@ async function main(hubRef: { hub: Hub | null }): Promise<void> {
   if (args.version) return void out(VERSION);
   if (args.checkLocal) {
     // Measures only: no prompts, nothing installed or started.
-    const result = checkHost(await gatherFacts(realFactDeps(defaultExec)), loadCatalog());
+    const result = checkHost(await gatherFacts(realFactDeps(defaultExec)), loadCatalog(paths().localModels));
     if (args.json) {
       out(JSON.stringify({ checks: result.checks, eligible: result.eligible, ok: result.ok }, null, 2));
     } else {
@@ -380,6 +381,16 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
         await hub.states(true);
         continue;
       }
+      if ('updateLocal' in choice) {
+        hub.page(dir, chalk.dim(' checking for new local models…'));
+        const result = await checkForModels({
+          fetch,
+          current: loadCatalogInfo(paths().localModels),
+          save: (text) => writeFileAtomic(paths().localModels, text),
+        });
+        hub.notice = updateResultLine(result, readLocalState(paths().local)?.model ?? null);
+        continue;
+      }
       if ('resumeLast' in choice) {
         const result = await sessionLoop(hub, dir, choice.resumeLast, resumable.get(choice.resumeLast) ?? null);
         if (result !== 'agent') return result;
@@ -421,7 +432,7 @@ async function sessionLoop(hub: Hub, dir: string, startAgent: AgentId, initialRe
       const pre = await preflightLocal({
         remoteHost: remoteHost(process.env),
         state: readLocalState(paths().local),
-        catalog: loadCatalog(),
+        catalog: loadCatalog(paths().localModels),
         ensureServer: () => ensureServer(ollama),
         listTags: () => listTags(ollama),
         extraArgs: [...hub.config.extraArgs.local, ...hub.agentArgs],

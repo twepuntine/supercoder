@@ -84,6 +84,7 @@ export function agentMenuChoices(i: { states: AgentState[]; unpriced: string[]; 
   out.push(sep());
   const local = i.states.find((s) => s.id === 'local');
   if (local) out.push(item(local.detect.installed ? 'Change local model…' : 'Set up local model…', 'setup-local', { description: 'checks this machine first' }));
+  if (local) out.push(item('Check for new local models…', 'update-local', { description: 'downloads the current list from github.com/twepuntine/supercoder' }));
   for (const id of i.resumable ?? []) {
     const s = i.states.find((x) => x.id === id);
     if (s?.detect.installed) out.push(item(`Resume last ${s.displayName} session`, `resume:${id}`));

@@ -114,6 +114,13 @@ describe('agentMenuChoices with the local model', () => {
     expect(strip(action(xs).name)).toBe('Change local model…');
   });
 
+  it('offers a check for new local models right after the setup action', () => {
+    const { items: xs } = agentMenuChoices({ states: [claude, codex, localOff], unpriced: [], hasHistory: false, ascii: false });
+    const n = names(xs);
+    expect(n.indexOf('Check for new local models…')).toBe(n.indexOf('Set up local model…') + 1);
+    expect(items(xs).find((x) => x.value === 'update-local')!.description).toContain('github.com/twepuntine/supercoder');
+  });
+
   it('disables the local model with the reason when Ollama points at another machine', () => {
     const { items: xs } = agentMenuChoices({ states: [claude, codex, localOn], unpriced: [], hasHistory: false, ascii: false, localNotice: 'Ollama is set to a remote host (192.168.1.5:11434)' });
     expect(row(xs).disabled).toBe(true);
@@ -143,6 +150,7 @@ describe('agentMenuChoices with the local model', () => {
 describe('toAgentChoice', () => {
   const states = [claude, codex, localOn];
   it('maps the setup action', () => expect(toAgentChoice('setup-local', states)).toEqual({ setupLocal: true }));
+  it('maps the check for new local models', () => expect(toAgentChoice('update-local', states)).toEqual({ updateLocal: true }));
   it('maps an agent pick, sending a logged-out agent to login', () => {
     expect(toAgentChoice('agent:claude', states)).toEqual({ agent: 'claude' });
     expect(toAgentChoice('agent:codex', states)).toEqual({ login: 'codex' });
