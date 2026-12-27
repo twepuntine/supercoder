@@ -96,7 +96,7 @@ describe('runSetup', () => {
     expect(await runSetup(h.deps)).toEqual({ status: 'done', model: 'gpt-oss:20b' });
     expect(h.calls).toEqual([
       'gather',
-      'choose(gpt-oss:20b)',
+      'choose(gpt-oss:20b,gemma4:12b)',
       'ensureServer',
       'gather',
       'run(ollama pull gpt-oss:20b)',
@@ -112,7 +112,7 @@ describe('runSetup', () => {
   it('offers every model the host can run, largest first', async () => {
     const h = harness({ facts: [baseFacts({ totalMemGb: 128 })], pick: 'qwen3-coder:30b' });
     expect((await runSetup(h.deps)).status).toBe('done');
-    expect(h.calls[1]).toBe('choose(gpt-oss:120b,qwen3-coder:30b,gpt-oss:20b)');
+    expect(h.calls[1]).toBe('choose(gpt-oss:120b,qwen4:35b-a3b,gemma4:31b,qwen3-coder:30b,gpt-oss:20b,gemma4:12b)');
     expect(h.calls).toContain('run(ollama pull qwen3-coder:30b)');
     expect(h.calls).toContain('save(qwen3-coder:30b, 65536)');
   });
@@ -190,7 +190,7 @@ describe('runSetup', () => {
   it('goes back when the user picks nothing', async () => {
     const h = harness({ pick: null });
     expect(await runSetup(h.deps)).toEqual({ status: 'cancelled' });
-    expect(h.calls).toEqual(['gather', 'choose(gpt-oss:20b)']);
+    expect(h.calls).toEqual(['gather', 'choose(gpt-oss:20b,gemma4:12b)']);
   });
 });
 

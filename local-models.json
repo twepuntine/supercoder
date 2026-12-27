@@ -1,9 +1,12 @@
 {
   "_comment": "Models the hub can set up through Ollama. downloadGb is decimal GB, minMemoryGb is unified memory on macOS and single-GPU VRAM on Linux, runContext is the context the hub runs the model at. Sizes from ollama.com. The hub can download this file from the main branch (Check for new local models…): bump _asOf with every change, a list older than the one in use is ignored.",
-  "_asOf": "2026-11-26",
+  "_asOf": "2026-12-26",
   "models": [
     { "tag": "gpt-oss:120b", "downloadGb": 65, "maxContext": 131072, "runContext": 65536, "minMemoryGb": { "mac": 96, "linux": 80 }, "note": "best quality" },
+    { "tag": "qwen4:35b-a3b", "downloadGb": 37, "maxContext": 1048576, "runContext": 65536, "minMemoryGb": { "mac": 64, "linux": 48 }, "note": "newest" },
+    { "tag": "gemma4:31b", "downloadGb": 20, "maxContext": 262144, "runContext": 65536, "minMemoryGb": { "mac": 32, "linux": 24 } },
     { "tag": "qwen3-coder:30b", "downloadGb": 19, "maxContext": 262144, "runContext": 65536, "minMemoryGb": { "mac": 32, "linux": 24 } },
-    { "tag": "gpt-oss:20b", "downloadGb": 14, "maxContext": 131072, "runContext": 65536, "minMemoryGb": { "mac": 16, "linux": 16 }, "note": "fastest" }
+    { "tag": "gpt-oss:20b", "downloadGb": 14, "maxContext": 131072, "runContext": 65536, "minMemoryGb": { "mac": 16, "linux": 16 }, "note": "fastest" },
+    { "tag": "gemma4:12b", "downloadGb": 8, "maxContext": 262144, "runContext": 65536, "minMemoryGb": { "mac": 16, "linux": 16 }, "note": "smallest download" }
   ]
 }

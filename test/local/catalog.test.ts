@@ -3,7 +3,7 @@ import { contextFor, derivedTag, findModel, loadCatalog } from '../../src/local/
 
 describe('catalog', () => {
   it('lists the bundled models largest first', () => {
-    expect(loadCatalog().map((m) => m.tag)).toEqual(['gpt-oss:120b', 'qwen3-coder:30b', 'gpt-oss:20b']);
+    expect(loadCatalog().map((m) => m.tag)).toEqual(['gpt-oss:120b', 'qwen4:35b-a3b', 'gemma4:31b', 'qwen3-coder:30b', 'gpt-oss:20b', 'gemma4:12b']);
   });
   it('carries the spec values for the smallest model', () => {
     expect(findModel(loadCatalog(), 'gpt-oss:20b')).toMatchObject({ downloadGb: 14, maxContext: 131072, runContext: 65536, minMemoryGb: { mac: 16, linux: 16 } });

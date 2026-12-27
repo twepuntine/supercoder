@@ -22,7 +22,7 @@ describe('checkHost', () => {
   it('passes a large Apple Silicon Mac and offers every model, largest first', () => {
     const r = checkHost(facts(), cat);
     expect(r.ok).toBe(true);
-    expect(tags(facts())).toEqual(['gpt-oss:120b', 'qwen3-coder:30b', 'gpt-oss:20b']);
+    expect(tags(facts())).toEqual(['gpt-oss:120b', 'qwen4:35b-a3b', 'gemma4:31b', 'qwen3-coder:30b', 'gpt-oss:20b', 'gemma4:12b']);
   });
   it('blocks 8 GB of memory', () => {
     const f = facts({ totalMemGb: 8 });
@@ -31,12 +31,13 @@ describe('checkHost', () => {
     expect(check(f, 'memory').need).toContain('16 GB');
     expect(tags(f)).toEqual([]);
   });
-  it('offers only the smallest model at 16 GB', () => {
+  it('offers only the two smallest models at 16 GB', () => {
     expect(checkHost(facts({ totalMemGb: 16 }), cat).ok).toBe(true);
-    expect(tags(facts({ totalMemGb: 16 }))).toEqual(['gpt-oss:20b']);
+    expect(tags(facts({ totalMemGb: 16 }))).toEqual(['gpt-oss:20b', 'gemma4:12b']);
   });
-  it('offers the two smaller models at 64 GB', () => {
-    expect(tags(facts({ totalMemGb: 64 }))).toEqual(['qwen3-coder:30b', 'gpt-oss:20b']);
+  it('offers everything but the largest model at 64 GB, and leaves Qwen 4 out below that', () => {
+    expect(tags(facts({ totalMemGb: 64 }))).toEqual(['qwen4:35b-a3b', 'gemma4:31b', 'qwen3-coder:30b', 'gpt-oss:20b', 'gemma4:12b']);
+    expect(tags(facts({ totalMemGb: 48 }))).toEqual(['gemma4:31b', 'qwen3-coder:30b', 'gpt-oss:20b', 'gemma4:12b']);
   });
   it('blocks an Intel Mac', () => {
     const f = facts({ arch: 'x64' });
@@ -60,16 +61,16 @@ describe('checkHost', () => {
     const r = checkHost(f, cat);
     expect(r.ok).toBe(true);
     expect(r.usableMemGb).toBe(24);
-    expect(tags(f)).toEqual(['qwen3-coder:30b', 'gpt-oss:20b']);
+    expect(tags(f)).toEqual(['gemma4:31b', 'qwen3-coder:30b', 'gpt-oss:20b', 'gemma4:12b']);
   });
   it('blocks when the smallest model does not fit on disk', () => {
-    const f = facts({ freeDiskGb: 20 });
+    const f = facts({ freeDiskGb: 15 });
     expect(checkHost(f, cat).ok).toBe(false);
     expect(check(f, 'disk').pass).toBe(false);
-    expect(check(f, 'disk').need).toContain('24 GB');
+    expect(check(f, 'disk').need).toContain('18 GB');
   });
   it('lets a downloaded model through on a full disk', () => {
-    const r = checkHost(facts({ freeDiskGb: 20, downloadedTags: ['gpt-oss:20b'] }), cat);
+    const r = checkHost(facts({ freeDiskGb: 15, downloadedTags: ['gpt-oss:20b'] }), cat);
     expect(r.ok).toBe(true);
     expect(r.eligible).toEqual([{ model: expect.objectContaining({ tag: 'gpt-oss:20b' }), downloaded: true }]);
   });

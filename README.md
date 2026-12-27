@@ -69,7 +69,7 @@ Choose **Set up local model…** in the agent menu. supercoder checks the machin
 
   ✓ Platform   macOS on Apple Silicon
   ✓ Memory     128 GB                  (need 16 GB)
-  ✓ Free disk  537 GB                  (need 24 GB for gpt-oss:20b)
+  ✓ Free disk  537 GB                  (need 18 GB for gemma4:12b)
   ✓ Codex CLI  0.167.0
   ✓ Ollama     0.40.5                  (not running; supercoder starts it when needed)
 ```
@@ -80,16 +80,19 @@ If any hard requirement fails, setup stops there and installs nothing. `supercod
 |---|---|
 | Platform | Apple Silicon Mac, or Linux with an NVIDIA or AMD GPU. Intel Macs and CPU-only Linux are not supported. |
 | Memory | 16 GB (unified memory on a Mac, VRAM of one GPU on Linux) |
-| Free disk | the model's download plus 10 GB (24 GB for the smallest model) |
+| Free disk | the model's download plus 10 GB (18 GB for the smallest model) |
 | Codex CLI | installed; no login needed |
 
 | Model | Download | Needs (Mac / Linux VRAM) |
 |---|---|---|
+| `gemma4:12b` | 8 GB | 16 GB / 16 GB |
 | `gpt-oss:20b` | 14 GB | 16 GB / 16 GB |
 | `qwen3-coder:30b` | 19 GB | 32 GB / 24 GB |
+| `gemma4:31b` | 20 GB | 32 GB / 24 GB |
+| `qwen4:35b-a3b` | 37 GB | 64 GB / 48 GB |
 | `gpt-oss:120b` | 65 GB | 96 GB / 80 GB |
 
-Setup then installs [Ollama](https://ollama.com) if it is missing (it shows the command and asks first), downloads the model you pick, and asks it one question to prove it works. The memory figures for the two larger models are estimates.
+Setup then installs [Ollama](https://ollama.com) if it is missing (it shows the command and asks first), downloads the model you pick, and asks it one question to prove it works. The memory figures for every model but `gpt-oss:20b` are estimates, and the Qwen 4 and Gemma 4 entries have not been run through a full session yet.
 
 How it runs:
 

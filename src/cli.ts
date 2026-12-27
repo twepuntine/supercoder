@@ -65,7 +65,7 @@ class Hub {
   notice: string | null = null;
 
   constructor(readonly config: Config, readonly ascii: boolean, readonly agentArgs: string[]) {
-    const info = loadPricingInfo(paths().pricing);
+    const info = loadPricingInfo(paths().pricing, loadCatalog(paths().localModels));
     if (info.warning) process.stderr.write(chalk.yellow(`supercoder: ${info.warning}\n`));
     this.pricing = info.table;
     this.asOf = info.asOf;
@@ -129,7 +129,7 @@ class Hub {
 
   /** Re-read prices (after "Add a price") and rebuild the index against them. */
   async reloadPricing(): Promise<void> {
-    const info = loadPricingInfo(paths().pricing);
+    const info = loadPricingInfo(paths().pricing, loadCatalog(paths().localModels));
     this.pricing = info.table;
     this.asOf = info.asOf;
     this.index = new SessionIndex({ cachePath: paths().index, adapters, pricing: this.pricing });
@@ -390,6 +390,7 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
           current: loadCatalogInfo(paths().localModels),
           save: (text) => writeFileAtomic(paths().localModels, text),
         });
+        if (result.status === 'updated') await hub.reloadPricing(); // new models are priced at nothing from the list itself
         // The result stays on its own page until the user leaves it; the check itself is over in a moment.
         hub.page(dir, updateReport(result, { models: loadCatalog(paths().localModels), setUp: readLocalState(paths().local)?.model ?? null, platform: process.platform }));
         const next = await select({

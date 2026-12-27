@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { writeFileAtomic } from '../store/atomicWrite.js';
 import { dirname } from 'node:path';
+import { derivedTag, type LocalModel } from '../local/catalog.js';
 import type { TokenUsage } from './types.js';
 
 /** USD per 1M tokens. null = unknown. */
@@ -63,11 +64,17 @@ function entriesOf(raw: Record<string, unknown> | null): [string, Record<string,
   );
 }
 
-/** Bundled table merged per model with the user's override file (override fields win). */
-export function loadPricingInfo(userOverridePath?: string): PricingInfo {
+/** Bundled table, then the local models in use at no cost, merged per model with the user's override file (override fields win). */
+export function loadPricingInfo(userOverridePath?: string, localModels: LocalModel[] = []): PricingInfo {
   const bundledRaw = readRaw(BUNDLED_URL);
   const table: PricingTable = {};
   for (const [k, v] of entriesOf(bundledRaw)) table[k] = normalize(v);
+  // A local model costs nothing, whether it shipped with this version or came with a downloaded list.
+  for (const m of localModels) {
+    const free: ModelPrice = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, name: m.tag, contextWindow: m.runContext };
+    table[m.tag] ??= free;
+    table[derivedTag(m.tag)] ??= free;
+  }
   let warning: string | null = null;
   if (userOverridePath && existsSync(userOverridePath)) {
     const raw = readRaw(userOverridePath);
@@ -78,8 +85,8 @@ export function loadPricingInfo(userOverridePath?: string): PricingInfo {
   return { table, asOf, warning };
 }
 
-export function loadPricing(userOverridePath?: string): PricingTable {
-  return loadPricingInfo(userOverridePath).table;
+export function loadPricing(userOverridePath?: string, localModels: LocalModel[] = []): PricingTable {
+  return loadPricingInfo(userOverridePath, localModels).table;
 }
 
 /** The key whose text is the longest prefix of the model id. */

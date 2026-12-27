@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contextWindowFor, costUsd, displayName, findPrice, isStale, loadPricing, loadPricingInfo, writePriceOverride } from '../../src/metrics/pricing.js';
+import { loadCatalog } from '../../src/local/catalog.js';
 import type { TokenUsage } from '../../src/metrics/types.js';
 
 const t = loadPricing();
@@ -20,6 +21,21 @@ describe('local models', () => {
   });
   it('shows the base tag as the name', () => {
     expect(displayName(t, 'supercoder-gpt-oss-20b:latest')).toBe('gpt-oss:20b');
+  });
+});
+
+describe('local models from the list in use', () => {
+  const model = { tag: 'newmodel:9b', downloadGb: 5, maxContext: 131072, runContext: 65536, minMemoryGb: { mac: 16, linux: 16 } };
+  const withList = loadPricing(undefined, [model, ...loadCatalog()]);
+  it('prices a listed model at nothing under both its own tag and the hub tag, without an entry in pricing.json', () => {
+    expect(costUsd(t, 'supercoder-newmodel-9b:latest', oneOfEach)).toBeNull();
+    expect(costUsd(withList, 'supercoder-newmodel-9b:latest', oneOfEach)).toBe(0);
+    expect(costUsd(withList, 'newmodel:9b', oneOfEach)).toBe(0);
+    expect(contextWindowFor(withList, 'supercoder-newmodel-9b:latest')).toBe(65536);
+    expect(displayName(withList, 'supercoder-newmodel-9b:latest')).toBe('newmodel:9b');
+  });
+  it.each(['supercoder-qwen4-35b-a3b:latest', 'supercoder-gemma4-31b:latest', 'supercoder-gemma4-12b:latest'])('%s costs nothing', (m) => {
+    expect(costUsd(withList, m, oneOfEach)).toBe(0);
   });
 });
 
