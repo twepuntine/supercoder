@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { parseCatalog, type Catalog } from './catalog.js';
+import { parseCatalog, type Catalog, type LocalModel } from './catalog.js';
 
 /** The model list on the project's main branch: a new model can be offered without a new release. */
 export const CATALOG_URL = 'https://raw.githubusercontent.com/twepuntine/supercoder/main/local-models.json';
@@ -59,9 +59,27 @@ export function updateResultLine(r: UpdateResult, setUp: string | null): string 
   const date = r.asOf ? ` (as of ${r.asOf})` : '';
   if (r.status === 'current') return chalk.dim(` The local model list is up to date${date}.`);
   const lines: string[] = [];
-  if (r.added.length) lines.push(chalk.green(` New local model${r.added.length > 1 ? 's' : ''}${date}: ${r.added.join(', ')}`) + chalk.dim('  choose "Set up local model…" or "Change local model…" to see what this machine can run'));
+  if (r.added.length) lines.push(chalk.green(` New local model${r.added.length > 1 ? 's' : ''}${date}: ${r.added.join(', ')}`));
   else lines.push(chalk.green(` The local model list was updated${date}.`));
   if (r.removed.length) lines.push(chalk.dim(` No longer offered: ${r.removed.join(', ')}`));
   if (setUp && r.removed.includes(setUp)) lines.push(chalk.yellow(` ${setUp} is the model set up now; choose "Change local model…" to pick another.`));
   return lines.join('\n');
+}
+
+export const UPDATE_HEADING = ' Local models — checking for new ones';
+export const UPDATE_SOURCE = ' source: local-models.json on github.com/twepuntine/supercoder';
+
+/** The page shown after a check: where it looked, what it found, and every model offered now with the new ones marked. */
+export function updateReport(r: UpdateResult, o: { models: LocalModel[]; setUp: string | null; platform: string }): string {
+  const added = r.status === 'updated' ? new Set(r.added) : new Set<string>();
+  const tagCol = Math.max(0, ...o.models.map((m) => m.tag.length)) + 3;
+  const rows = o.models.map((m) => {
+    const mem = o.platform === 'darwin' ? `${m.minMemoryGb.mac} GB memory` : `${m.minMemoryGb.linux} GB GPU memory`;
+    const marks = [added.has(m.tag) ? chalk.green('new') : '', m.tag === o.setUp ? chalk.dim('set up now') : '', m.note ? chalk.dim(m.note) : ''].filter(Boolean).join('   ');
+    return `   ${chalk.bold(m.tag.padEnd(tagCol))}${`${m.downloadGb} GB download`.padEnd(19)}${`needs ${mem}`.padEnd(24)}${marks}`.trimEnd();
+  });
+  const list = o.models.length
+    ? [chalk.bold(r.status === 'failed' ? ' Models offered (the list was not changed)' : ' Models offered now'), ...rows].join('\n')
+    : '';
+  return [chalk.bold(UPDATE_HEADING) + '\n' + chalk.dim(UPDATE_SOURCE), updateResultLine(r, o.setUp), list].filter(Boolean).join('\n\n');
 }

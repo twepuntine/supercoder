@@ -13,7 +13,7 @@ import type { AgentAdapter, AgentId } from './agents/types.js';
 import { helpText, parseCli } from './cliArgs.js';
 import { claudeSessionsDir, codexSessionsDir, configDir, loadConfig, localCodexHome, localSessionsDir, paths, type Config } from './config.js';
 import { addPriceFlow } from './hub/addPrice.js';
-import { pickAgent, toInquirerChoices, type AgentState } from './hub/agentPicker.js';
+import { pickAgent, toInquirerChoices, type AgentChoice, type AgentState } from './hub/agentPicker.js';
 import { findBusy, realProbe, staleGitLock } from './hub/busy.js';
 import { AgentDetector } from './hub/detect.js';
 import { busyMenuChoices, busyWarning, nextMenuChoices, pruneRecent } from './hub/menus.js';
@@ -23,7 +23,7 @@ import { agentChips, bannerFrames, homeStrip, menuTheme } from './hub/theme.js';
 import { renderComparison, renderSessionBlock, renderSessions, renderWindows, type RenderOpts } from './hub/summary.js';
 import { sessionCost } from './metrics/cost.js';
 import { loadCatalog, loadCatalogInfo } from './local/catalog.js';
-import { checkForModels, updateResultLine } from './local/update.js';
+import { UPDATE_HEADING, UPDATE_SOURCE, checkForModels, updateReport } from './local/update.js';
 import { gatherFacts, realFactDeps } from './local/facts.js';
 import { checkHost, renderChecks } from './local/hostCheck.js';
 import { ensureServer, listTags, realOllamaDeps, remoteHost, smokeTest } from './local/ollama.js';
@@ -327,6 +327,7 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
   hub.page(dir);
   await hub.refresh(dir);
   let extra: string[] = []; // sections shown once on the next agent-menu page (e.g. the sessions list)
+  let pendingChoice: AgentChoice | null = null; // a follow-up picked on another page (e.g. set a model up straight after the check)
 
   for (;;) {
     const hasHistory = hub.index.recentSessions(dir, 1).length > 0;
@@ -354,13 +355,14 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
     } else {
       const resumable = hub.resumable(dir);
       const remote = remoteHost(process.env);
-      const choice = await pickAgent(states, label, {
+      const choice: AgentChoice = pendingChoice ?? (await pickAgent(states, label, {
         unpriced: hub.index.unpricedModels(dir),
         hasHistory,
         ascii: hub.ascii,
         resumable: [...resumable.keys()],
         localNotice: remote ? `Ollama is set to a remote host (OLLAMA_HOST=${remote})` : null,
-      });
+      }));
+      pendingChoice = null;
       if ('quit' in choice) return 'quit';
       if ('changeProject' in choice) return 'project';
       if ('history' in choice) {
@@ -382,13 +384,25 @@ async function projectFlow(hub: Hub, dir: string, agentArg: AgentId | null): Pro
         continue;
       }
       if ('updateLocal' in choice) {
-        hub.page(dir, chalk.dim(' checking for new local models…'));
+        hub.page(dir, chalk.bold(UPDATE_HEADING) + '\n' + chalk.dim(UPDATE_SOURCE), chalk.dim(' downloading the list…'));
         const result = await checkForModels({
           fetch,
           current: loadCatalogInfo(paths().localModels),
           save: (text) => writeFileAtomic(paths().localModels, text),
         });
-        hub.notice = updateResultLine(result, readLocalState(paths().local)?.model ?? null);
+        // The result stays on its own page until the user leaves it; the check itself is over in a moment.
+        hub.page(dir, updateReport(result, { models: loadCatalog(paths().localModels), setUp: readLocalState(paths().local)?.model ?? null, platform: process.platform }));
+        const next = await select({
+          message: result.status === 'updated' && result.added.length ? 'Set one up?' : 'Done',
+          choices: [
+            ...(result.status === 'updated' && result.added.length ? [{ name: 'Choose a local model…', value: 'setup', description: 'checks this machine first' }] : []),
+            ...(result.status === 'failed' ? [{ name: 'Try again', value: 'retry' }] : []),
+            { name: 'Back to the menu', value: 'back' },
+          ],
+          theme: menuTheme(hub.ascii),
+        });
+        if (next === 'retry') pendingChoice = { updateLocal: true };
+        if (next === 'setup') pendingChoice = { setupLocal: true };
         continue;
       }
       if ('resumeLast' in choice) {
